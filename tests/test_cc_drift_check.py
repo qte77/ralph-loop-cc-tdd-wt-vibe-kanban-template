@@ -199,3 +199,75 @@ def test_main_exit_codes_and_outputs(tmp_path, capsys):
     cl.write_text("")
     assert d.main([*args, "--baseline", "2.1.1"]) == 2
     assert d.main([*args, "--baseline", "2.1.1", "--changelog", str(tmp_path / "nope")]) == 2
+
+
+# --- review fixes (PR #131) ---
+
+
+def test_changed_heading_format_is_error_not_clean():
+    text = "# Changelog\n\n## v2.1.347\n\n- Changed `--model` default\n\n## 2.1.346\n\n- x\n"
+    with pytest.raises(d.DriftError):
+        d.check(text, INVENTORY, "2.0.0")
+
+
+def test_later_non_version_heading_is_tolerated():
+    text = "# Changelog\n\n## 2.1.9\n\n- Changed `--model` default\n\n## Notes\n\n- x\n"
+    assert d.check(text, INVENTORY, "2.0.0") == [("2.1.9", ["- Changed `--model` default"])]
+
+
+def test_duplicate_and_prerelease_headings_merge_by_version():
+    text = (
+        "## 2.1.9\n\n- Changed `--model` default\n\n"
+        "## 2.1.9-rc.1\n\n- Removed `-p` flag\n\n## 2.1.9\n\n- Changed `permissions` x\n"
+    )
+    parsed = d.parse_changelog(text)
+    assert [v for v, _ in parsed] == ["2.1.9"]
+    hits = d.find_matches(text, d.parse_inventory(INVENTORY), "2.0.0")
+    assert [v for v, _ in hits] == ["2.1.9"]
+    assert len(hits[0][1]) == 3
+
+
+def test_unexpected_exception_maps_to_exit_2(tmp_path, monkeypatch, capsys):
+    cl = tmp_path / "cl.md"
+    inv = tmp_path / "inv.md"
+    cl.write_text(CHANGELOG)
+    inv.write_text(INVENTORY)
+    args = ["--changelog", str(cl), "--inventory", str(inv), "--baseline", "2.1.1"]
+
+    huge = "## " + "9" * 5000 + ".1.1\n\n- Changed `--model`\n"
+    cl.write_text(huge)  # int() ValueError on a huge heading
+    assert d.main([*args, "--out-dir", str(tmp_path / "o1")]) == 2
+
+    cl.write_text(CHANGELOG)
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(d.Path, "write_text", boom)
+    assert d.main([*args, "--out-dir", str(tmp_path / "o2")]) == 2
+
+    def boom2(*_a, **_k):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(d, "render_body", boom2)
+    assert d.main([*args, "--out-dir", str(tmp_path / "o3")]) == 2
+
+
+def test_non_ascii_digits_and_case_folding_do_not_match():
+    # Arabic-Indic digits are not a version heading
+    with pytest.raises(d.DriftError):
+        d.check("## \u0662.\u0661.\u0663\n\n- Changed `--model`\n", INVENTORY, "2.0.0")
+    # KELVIN SIGN case-folds to "k" under Unicode IGNORECASE; ASCII mode must not
+    assert d.BREAKING_PHRASES.search("brea\u212aing") is None
+    assert d.BREAKING_PHRASES.search("BREAKING") is not None
+
+
+def test_headings_inside_fenced_code_blocks_are_skipped():
+    text = (
+        "## 2.1.9\n\n- Changed `--model` default\n\n```md\n## 9.9.9\n\n- Changed `--model`\n```\n"
+        "\n~~~\n## 8.8.8\n~~~\n"
+    )
+    assert [v for v, _ in d.parse_changelog(text)] == ["2.1.9"]
+    # a fenced heading must not be the "first heading" either
+    with pytest.raises(d.DriftError):
+        d.check("```\n## 2.1.9\n```\n\n## v3\n", INVENTORY, "2.0.0")

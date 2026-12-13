@@ -79,9 +79,14 @@ jobs:
           # instead of risking duplicates. Not the search API, which is fuzzy and lags.
           gh api --paginate "repos/$GH_REPO/issues?state=all&per_page=100" --jq '.[].title' \
             > "$RUNNER_TEMP/titles.txt"
+          # Via a file, so a jq failure trips `set -e` (process substitution would hide it).
+          jq -r '.[]' "$RUNNER_TEMP/drift/versions.json" > "$RUNNER_TEMP/versions.txt"
+          mapfile -t versions < "$RUNNER_TEMP/versions.txt"
+          [ "${#versions[@]}" -gt 0 ] \
+            || { echo "::error::versions.json holds no versions"; exit 1; }
           created=0
           skipped=0
-          for v in $(jq -r '.[]' "$RUNNER_TEMP/drift/versions.json"); do
+          for v in "${versions[@]}"; do
             if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
               echo "::error::unexpected version string in versions.json"; exit 1
             fi
@@ -92,6 +97,10 @@ jobs:
               continue
             fi
             gh issue create --title "$title" --body-file "$RUNNER_TEMP/drift/$v.md"
+            printf '%s\n' "$title" >> "$RUNNER_TEMP/titles.txt"
             created=$((created + 1))
           done
+          if [ "$((created + skipped))" -eq 0 ]; then
+            echo "::error::versions were listed but none was handled"; exit 1
+          fi
           echo "Issues opened: $created. Skipped (issue exists): $skipped." | tee -a "$GITHUB_STEP_SUMMARY"

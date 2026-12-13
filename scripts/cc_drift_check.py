@@ -17,20 +17,23 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-VERSION_HEADING = re.compile(r"^##\s+\[?(\d+\.\d+\.\d+)\]?", re.MULTILINE)
-VERSION_ONLY = re.compile(r"^\d+\.\d+\.\d+$")
+ASCII = re.ASCII  # \d, \w and IGNORECASE stay ASCII: no Unicode digits or look-alike letters
+H2 = re.compile(r"^##\s", ASCII)
+VERSION_HEADING = re.compile(r"^##\s+\[?(\d+\.\d+\.\d+)\]?", ASCII)
+FENCE = re.compile(r"^ {0,3}(```|~~~)")
+VERSION_ONLY = re.compile(r"^\d+\.\d+\.\d+$", ASCII)
 # A line counts only when it signals a breaking change for a consumer: it starts with a
 # change verb (after the bullet and an optional "Windows:" or "[VSCode]" component prefix),
 # or contains one of the phrases below. A real-changelog dry run showed that component
 # prefixes hide 69 of the "Changed"/"Removed" lines in the latest 150 versions.
-BULLET_PREFIX = re.compile(r"^[-*]\s+(?:(?:\[[^\]`]{1,40}\]|[^`:\[\]]{1,40}:)\s+)?")
-BREAKING_VERB = re.compile(r"(?:Changed|Removed|Deprecated|Renamed|Breaking)\b")
+BULLET_PREFIX = re.compile(r"^[-*]\s+(?:(?:\[[^\]`]{1,40}\]|[^`:\[\]]{1,40}:)\s+)?", ASCII)
+BREAKING_VERB = re.compile(r"(?:Changed|Removed|Deprecated|Renamed|Breaking)\b", ASCII)
 BREAKING_PHRASES = re.compile(
     r"no longer|deprecat|removed|renamed|breaking|now requires|now defaults"
     r"|default changed|replaced",
-    re.IGNORECASE,
+    re.IGNORECASE | ASCII,
 )
-CODE_SPAN = re.compile(r"`([^`]+)`")
+CODE_SPAN = re.compile(r"`([^`]+)`", ASCII)
 ROW_KINDS = {"flag", "env", "setting", "hook event"}
 ZWSP = "​"
 
@@ -63,17 +66,37 @@ def parse_inventory(text: str) -> list[Item]:
 
 
 def parse_changelog(text: str) -> list[tuple[str, list[str]]]:
-    """Return [(version, non-empty non-heading lines)] newest first."""
-    matches = list(VERSION_HEADING.finditer(text))
-    out: list[tuple[str, list[str]]] = []
-    for i, m in enumerate(matches):
-        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
-        lines = [
-            ln.strip()
-            for ln in text[m.end() : end].splitlines()
-            if ln.strip() and not ln.strip().startswith("#")
-        ]
-        out.append((m.group(1), lines))
+    """Return [(version, non-empty non-heading lines)] newest first, one entry per version.
+
+    Headings inside fenced code blocks are ignored. Repeated versions (and pre-release
+    headings such as `2.1.9-rc.1`) merge into one entry. The first `## ` heading must be a
+    version heading: if upstream changes the format, fail instead of skipping new versions.
+    """
+    merged: dict[str, list[str]] = {}
+    current: list[str] | None = None
+    fence = ""
+    seen_h2 = False
+    for raw in text.splitlines():
+        marker = FENCE.match(raw)
+        if marker:
+            if not fence:
+                fence = marker.group(1)
+            elif marker.group(1) == fence:
+                fence = ""
+        elif not fence and H2.match(raw):
+            m = VERSION_HEADING.match(raw)
+            if not m:
+                if not seen_h2:
+                    raise DriftError(f"first '## ' heading is not a version: {raw[:60]!r}")
+                current = None
+                continue
+            seen_h2 = True
+            current = merged.setdefault(m.group(1), [])
+            continue
+        line = raw.strip()
+        if current is not None and line and not line.startswith("#"):
+            current.append(line)
+    out = list(merged.items())
     out.sort(key=lambda t: version_key(t[0]), reverse=True)
     return out
 
@@ -86,7 +109,7 @@ def latest_version(text: str) -> str:
 
 
 def _bounded(item: str) -> re.Pattern[str]:
-    return re.compile(r"(?<![\w-])" + re.escape(item) + r"(?![\w-])")
+    return re.compile(r"(?<![\w-])" + re.escape(item) + r"(?![\w-])", ASCII)
 
 
 def is_breaking(line: str) -> bool:
@@ -153,17 +176,21 @@ def main(argv: list[str] | None = None) -> int:
         changelog = Path(args.changelog).read_text(encoding="utf-8")
         inventory = Path(args.inventory).read_text(encoding="utf-8")
         hits = check(changelog, inventory, args.baseline)
-    except (OSError, UnicodeDecodeError, DriftError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001  # Reason: a crash must exit 2, never 1 (drift)
+        print(f"ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
     if not hits:
         print(f"No inventoried item mentioned after {args.baseline}.")
         return 0
-    out = Path(args.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    for version, lines in hits:
-        (out / f"{version}.md").write_text(render_body(version, lines), encoding="utf-8")
-    (out / "versions.json").write_text(json.dumps([v for v, _ in hits]), encoding="utf-8")
+    try:
+        out = Path(args.out_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        for version, lines in hits:
+            (out / f"{version}.md").write_text(render_body(version, lines), encoding="utf-8")
+        (out / "versions.json").write_text(json.dumps([v for v, _ in hits]), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001
+        print(f"ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
     print(f"{len(hits)} version(s) mention inventoried items: {', '.join(v for v, _ in hits)}")
     return 1
 
