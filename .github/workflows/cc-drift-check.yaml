@@ -1,0 +1,95 @@
+# Weekly: compares the Claude Code changelog against docs/cc-surface-inventory.md
+# (the CC flags, env vars and settings this template uses) and opens one issue per
+# CC version newer than CC_BASELINE that mentions an inventoried item.
+# Uses only this repo's GITHUB_TOKEN; no cross-repo token. Stateless: an issue titled
+# "CC drift: v<version>" (open or closed) means that version was already handled.
+# Raise CC_BASELINE to the newest CC version you have reviewed to stop re-scanning.
+name: CC Drift Check
+
+on:
+  schedule:
+    - cron: '0 9 * * 1'  # Weekly on Monday 09:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  # Latest CC version in the changelog when this workflow was added (2026-12-13),
+  # so the first run opens nothing for older releases.
+  CC_BASELINE: '2.1.346'
+  CC_CHANGELOG_URL: https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md
+
+jobs:
+  drift:
+    name: Check CC changelog against the inventory
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch CC CHANGELOG.md
+        run: |
+          curl -sSfL "$CC_CHANGELOG_URL" -o "$RUNNER_TEMP/CC-CHANGELOG.md"
+          echo "Downloaded $(wc -l < "$RUNNER_TEMP/CC-CHANGELOG.md") lines"
+
+      - name: Compare changelog with the inventory
+        id: compare
+        run: |
+          set +e
+          python3 -I scripts/cc_drift_check.py \
+            --changelog "$RUNNER_TEMP/CC-CHANGELOG.md" \
+            --inventory docs/cc-surface-inventory.md \
+            --baseline "$CC_BASELINE" \
+            --out-dir "$RUNNER_TEMP/drift" \
+            > "$RUNNER_TEMP/compare.txt" 2> "$RUNNER_TEMP/compare-stderr.txt"
+          EXIT_CODE=$?
+          set -e
+          cat "$RUNNER_TEMP/compare.txt"
+          cat "$RUNNER_TEMP/compare-stderr.txt" >&2
+          {
+            echo "### CC drift check"
+            echo "Baseline: v$CC_BASELINE. Checker exit code: $EXIT_CODE."
+            cat "$RUNNER_TEMP/compare.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$EXIT_CODE" -eq 1 ]; then
+            echo "drift=true" >> "$GITHUB_OUTPUT"
+          elif [ "$EXIT_CODE" -eq 0 ]; then
+            echo "drift=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::cc_drift_check.py failed (exit $EXIT_CODE): $(head -c 300 "$RUNNER_TEMP/compare-stderr.txt" | tr '\n' ' ')"
+            echo "The checker failed (exit $EXIT_CODE); no result is available." >> "$GITHUB_STEP_SUMMARY"
+            exit "$EXIT_CODE"
+          fi
+
+      - name: Open one issue per version
+        if: steps.compare.outputs.drift == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/drift/versions.json" \
+            || { echo "::error::checker reported matches but wrote no versions.json"; exit 1; }
+          # Page through every issue (open and closed); a failed lookup fails the run
+          # instead of risking duplicates. Not the search API, which is fuzzy and lags.
+          gh api --paginate "repos/$GH_REPO/issues?state=all&per_page=100" --jq '.[].title' \
+            > "$RUNNER_TEMP/titles.txt"
+          created=0
+          skipped=0
+          for v in $(jq -r '.[]' "$RUNNER_TEMP/drift/versions.json"); do
+            if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::error::unexpected version string in versions.json"; exit 1
+            fi
+            title="CC drift: v$v"
+            if grep -Fxq -- "$title" "$RUNNER_TEMP/titles.txt"; then
+              echo "::warning::$title already has an issue; skipped"
+              skipped=$((skipped + 1))
+              continue
+            fi
+            gh issue create --title "$title" --body-file "$RUNNER_TEMP/drift/$v.md"
+            created=$((created + 1))
+          done
+          echo "Issues opened: $created. Skipped (issue exists): $skipped." | tee -a "$GITHUB_STEP_SUMMARY"
