@@ -3,7 +3,9 @@
 The Claude Code (CC) flags, environment variables and settings this template uses, with the file each
 is set in. The weekly `cc-drift-check` workflow (`.github/workflows/cc-drift-check.yaml`) reads the
 `Item` column of the table below and opens an issue when a new CC changelog entry mentions one of
-them. Keep the table one item per row, written as a code span.
+them, counting only lines that signal a breaking change (a leading Changed, Removed, Deprecated,
+Renamed or Breaking, or a phrase such as "no longer" or "replaced"). Keep the table one item per
+row, written as a code span.
 
 How the table was built: on 2026-12-13, against `origin/main` at `69b2ad2`, by searching the whole
 tree (excluding `.git`, `uv.lock`, `CHANGELOG.md`, `docs/research/` and `docs/audits/`) for `claude`

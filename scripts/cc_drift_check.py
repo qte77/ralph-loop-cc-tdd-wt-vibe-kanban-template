@@ -19,7 +19,17 @@ from pathlib import Path
 
 VERSION_HEADING = re.compile(r"^##\s+\[?(\d+\.\d+\.\d+)\]?", re.MULTILINE)
 VERSION_ONLY = re.compile(r"^\d+\.\d+\.\d+$")
-FIXED_LINE = re.compile(r"^[-*]\s+Fixed\b")
+# A line counts only when it signals a breaking change for a consumer: it starts with a
+# change verb (after the bullet and an optional "Windows:" or "[VSCode]" component prefix),
+# or contains one of the phrases below. A real-changelog dry run showed that component
+# prefixes hide 69 of the "Changed"/"Removed" lines in the latest 150 versions.
+BULLET_PREFIX = re.compile(r"^[-*]\s+(?:(?:\[[^\]`]{1,40}\]|[^`:\[\]]{1,40}:)\s+)?")
+BREAKING_VERB = re.compile(r"(?:Changed|Removed|Deprecated|Renamed|Breaking)\b")
+BREAKING_PHRASES = re.compile(
+    r"no longer|deprecat|removed|renamed|breaking|now requires|now defaults"
+    r"|default changed|replaced",
+    re.IGNORECASE,
+)
 CODE_SPAN = re.compile(r"`([^`]+)`")
 ROW_KINDS = {"flag", "env", "setting", "hook event"}
 ZWSP = "​"
@@ -79,10 +89,14 @@ def _bounded(item: str) -> re.Pattern[str]:
     return re.compile(r"(?<![\w-])" + re.escape(item) + r"(?![\w-])")
 
 
+def is_breaking(line: str) -> bool:
+    prefix = BULLET_PREFIX.match(line)
+    rest = line[prefix.end() :] if prefix else line
+    return bool(BREAKING_VERB.match(rest) or BREAKING_PHRASES.search(line))
+
+
 def _line_matches(line: str, item: Item) -> bool:
-    # Bug-fix lines are not surface changes; they were over half of all hits in a
-    # real-changelog dry run, so skipping them keeps the weekly issues actionable.
-    if FIXED_LINE.match(line):
+    if not is_breaking(line):
         return False
     pat = _bounded(item.item)
     if item.kind in ("flag", "env"):

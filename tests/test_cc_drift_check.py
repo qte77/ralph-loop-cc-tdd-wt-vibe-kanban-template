@@ -37,11 +37,11 @@ CHANGELOG = """\
 
 ## 2.1.2
 
-- Added `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` clamp
+- Changed `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` clamp
 
 ## 2.0.99
 
-- Old `--model` change
+- Changed old `--model` behaviour
 """
 
 
@@ -69,7 +69,7 @@ def test_boundary_matching_flag_does_not_match_longer_flag():
     hits = d.find_matches(CHANGELOG, items, "2.1.1")
     by_version = {v: lines for v, lines in hits}
     assert "2.1.10" not in by_version  # only --model-foo and _V2 lines
-    assert by_version["2.1.2"] == ["- Added `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` clamp"]
+    assert by_version["2.1.2"] == ["- Changed `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` clamp"]
 
 
 def test_baseline_is_exclusive_and_cuts_older_versions():
@@ -87,14 +87,51 @@ def test_matches_sorted_newest_first():
 
 def test_bare_word_items_match_only_in_code_spans():
     items = d.parse_inventory(INVENTORY)
-    prose = "## 3.0.0\n\n- Tightened permissions for plugins\n- Added `permissions` key\n"
+    prose = "## 3.0.0\n\n- Changed permissions for plugins\n- Changed `permissions` key\n"
     hits = d.find_matches(prose, items, "2.0.0")
-    assert hits == [("3.0.0", ["- Added `permissions` key"])]
+    assert hits == [("3.0.0", ["- Changed `permissions` key"])]
 
 
-def test_fixed_lines_are_skipped_but_other_verbs_match():
+@pytest.mark.parametrize(
+    "line,expected",
+    [
+        ("- Changed `--model` default", True),
+        ("* Removed `--model`", True),
+        ("- Deprecated `--model`", True),
+        ("- Renamed `--model` to `--mdl`", True),
+        ("- Breaking: `--model` needs a value", True),
+        ("- Added `--model` alias", False),
+        ("- Improved `--model` picker", False),
+        ("- Fixed `--model` crash", False),
+        ("- Fixed `--model`, which is no longer ignored", True),
+        ("- `--model` NO LONGER accepts blanks", True),
+        ("- Fixed `--model`: the old value was Deprecated", True),
+        ("- `--model` now requires a value", True),
+        ("- `--model` now defaults to sonnet", True),
+        ("- `--model` default changed to sonnet", True),
+        ("- `--model` replaced by `--mdl`", True),
+        ("- Added `--model`; foo was removed", True),
+        ("- Added `--model`, a renamed alias", True),
+        ("- Added `--model`, not a breaking thing", True),
+        ("- Added `--model` for unremarkable reasons", False),
+        ("- Changedness of `--model`", False),
+        ("- Windows: Changed `--model` default", True),
+        ("- Self-hosted runner: Removed `--model`", True),
+        ("- [VSCode] Changed `--model` default", True),
+        ("- Windows: Fixed `--model` crash", False),
+        ("- Windows: Added `--model` alias", False),
+    ],
+)
+def test_is_breaking(line, expected):
+    assert d.is_breaking(line) is expected
+
+
+def test_find_matches_keeps_only_breaking_lines():
     items = d.parse_inventory(INVENTORY)
-    text = "## 3.0.0\n\n- Fixed `--model` crash\n- Changed `--model` default\n"
+    text = (
+        "## 3.0.0\n\n- Fixed `--model` crash\n- Added `--model` alias\n"
+        "- Changed `--model` default\n\n## 3.0.1\n\n- Added `-p` flag\n"
+    )
     assert d.find_matches(text, items, "2.0.0") == [("3.0.0", ["- Changed `--model` default"])]
 
 

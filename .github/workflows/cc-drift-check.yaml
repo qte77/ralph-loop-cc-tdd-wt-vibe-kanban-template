@@ -3,6 +3,8 @@
 # CC version newer than CC_BASELINE that mentions an inventoried item.
 # Uses only this repo's GITHUB_TOKEN; no cross-repo token. Stateless: an issue titled
 # "CC drift: v<version>" (open or closed) means that version was already handled.
+# Only changelog lines that signal a breaking change count: they start with Changed, Removed,
+# Deprecated, Renamed or Breaking, or contain a phrase such as "no longer" or "replaced".
 # Raise CC_BASELINE to the newest CC version you have reviewed to stop re-scanning.
 name: CC Drift Check
 
