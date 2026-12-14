@@ -260,7 +260,7 @@ driver = "claude-code"               # Coding agent to invoke
 # Supported: "claude-code" (default)
 # TODO: "cline", "gh-copilot", "aider", "custom"
 command = "claude"                   # Agent CLI binary name
-flags = ["-p", "--dangerously-skip-permissions"]
+flags = ["-p", "--permission-mode", "auto", "--permission-prompts", "none"]  # non-bypass, as in ralph/README.md Security
 
 [execution]
 max_iterations = 25

@@ -71,7 +71,7 @@ default_driver = "claude-code"
 
 [drivers.claude-code]
 command = "claude"
-flags   = ["-p", "--dangerously-skip-permissions"]
+flags   = ["-p", "--permission-mode", "auto", "--permission-prompts", "none"]
 protocol = "anthropic"            # native
 
 [drivers.gemini]                  # capabilities/flags TBD — verify CLI docs

@@ -49,18 +49,17 @@ Not counted: `CLAUDE_ARGS` in `ralph/scripts/ralph.sh` is a shell array of the f
 variable. `--output-file` is not a `claude` flag in this repo. `--output-format` appears only as a
 future need in `docs/plans/2026-11-17-0001-template-backlog.md:86`.
 
-## Open questions for the owner (from issue #129)
+## Owner decisions (2026-12-14, from issue #129)
 
-Neither item was changed.
-
-1. **Stale `--dangerously-skip-permissions`?** `docs/UserStory.md:263` still shows
-   `flags = ["-p", "--dangerously-skip-permissions"]`, while `ralph/README.md:641` and the CHANGELOG
-   describe `--permission-mode auto --permission-prompts none`. Stale, or kept as history? The same
-   flag also appears in `ralph/docs/prd.json:40` (inside a story description) and is named as the
-   previous default at `ralph/README.md:649`.
-2. **`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` or `CLAUDE_CODE_AUTO_COMPACT_WINDOW`?** `.claude/settings.json:4`
-   sets `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` to `"50"` and sets no auto-compact window. Per issue #129,
-   the ai-agents-research corpus records this variable as a percentage of the auto-compact window that
-   can only lower the trigger. Is half of the default window intended, or should the template set
-   `CLAUDE_CODE_AUTO_COMPACT_WINDOW` instead? (Not re-verified against CC docs when this file was
-   written.)
+   `docs/research/engine-model-ui-adapter-contracts.md` now show
+   `["-p", "--permission-mode", "auto", "--permission-prompts", "none"]`, the non-bypass mode
+   `ralph/README.md` describes. No text in the repo is about a sandboxed container, devcontainer or VM,
+   so the bypass flag stays only as history: the "previous default" note at `ralph/README.md:649`, the
+   `RALPH_PERMISSION_MODE=bypassPermissions` override, and `ralph/docs/prd.json:40` (a story
+   description).
+2. **`CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000` instead of `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50`.**
+   Never set both: the pair compacts at about 100K and thrashes. The setting lives in
+   `.claude/settings.json:4` (and the statusline reads it at `.claude/scripts/statusline.sh:106`), which
+   a doc-only change cannot touch. **Pending:** swap that `env` entry and update the statusline, then
+   replace the `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` row in the table above with
+   `CLAUDE_CODE_AUTO_COMPACT_WINDOW`.
