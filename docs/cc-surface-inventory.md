@@ -37,7 +37,7 @@ when editing. Flags that appear only in comments or prose are marked "docs only"
 | flag | `--version` | `Makefile:91` |
 | env | `ANTHROPIC_API_KEY` | `.env.example:2` |
 | env | `BASH_MAX_OUTPUT_LENGTH` | `.claude/settings.json:3` |
-| env | `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` | `.claude/settings.json:4`; read by `.claude/scripts/statusline.sh:3`, `:106` to `:109` |
+| env | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | `.claude/settings.json:4`; read by `.claude/scripts/statusline.sh:117` to `:124` |
 | env | `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` | `Makefile:179`, `:203` |
 | setting | `env block` | `.claude/settings.json:2` |
 | setting | `enabledPlugins` | `.claude/settings.json:6` |
@@ -62,8 +62,6 @@ future need in `docs/plans/2026-11-17-0001-template-backlog.md:86`.
    `RALPH_PERMISSION_MODE=bypassPermissions` override, and `ralph/docs/prd.json:40` (a story
    description).
 2. **`CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000` instead of `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50`.**
-   Never set both: the pair compacts at about 100K and thrashes. The setting lives in
-   `.claude/settings.json:4` (and the statusline reads it at `.claude/scripts/statusline.sh:106`), which
-   a doc-only change cannot touch. **Pending:** swap that `env` entry and update the statusline, then
-   replace the `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` row in the table above with
-   `CLAUDE_CODE_AUTO_COMPACT_WINDOW`.
+   Never set both: the pair compacts at about 100K and thrashes. Done: `.claude/settings.json:4` now
+   sets the window, and `.claude/scripts/statusline.sh` is the claude-code-plugins version that
+   reads it (qte77/claude-code-plugins#322), so `compact@` follows the window.
