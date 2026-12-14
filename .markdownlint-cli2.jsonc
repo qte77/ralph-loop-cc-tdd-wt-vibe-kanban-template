@@ -1,6 +1,9 @@
 {
   "config": {
-    "MD013": false
+    "MD013": false,
+    "MD024": { "siblings_only": true }, // same subheading under different parents is fine
+    "MD025": { "front_matter_title": "" }, // front-matter title does not count as an H1
+    "MD060": false // table pipe spacing style; most estate repos turn it off
   },
   "ignores": ["ralph/**"]
 }
