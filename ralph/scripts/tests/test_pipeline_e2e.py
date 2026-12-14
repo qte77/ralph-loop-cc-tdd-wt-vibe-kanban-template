@@ -13,7 +13,7 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 import pytest
 
@@ -50,7 +50,7 @@ def test_full_ralph_pipeline(tmp_path: Path) -> None:
     prd_dir = test_repo / "docs" / "ralph"
     prd_dir.mkdir(parents=True)
 
-    prd_data: Dict[str, Any] = {
+    prd_data: dict[str, Any] = {
         "stories": [
             {
                 "id": "STORY-001",
