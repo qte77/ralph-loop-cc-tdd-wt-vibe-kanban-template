@@ -6,6 +6,9 @@
 # Only changelog lines that signal a breaking change count: they start with Changed, Removed,
 # Deprecated, Renamed or Breaking, or contain a phrase such as "no longer" or "replaced".
 # Raise CC_BASELINE to the newest CC version you have reviewed to stop re-scanning.
+# The weekly run is opt-in: forks made from this template skip it until the repository variable
+# CC_DRIFT_CHECK is set to 'true' (Settings > Secrets and variables > Actions > Variables).
+# A manual workflow_dispatch run always works.
 name: CC Drift Check
 
 on:
@@ -26,6 +29,7 @@ env:
 jobs:
   drift:
     name: Check CC changelog against the inventory
+    if: github.event_name == 'workflow_dispatch' || vars.CC_DRIFT_CHECK == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

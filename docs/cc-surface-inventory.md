@@ -7,6 +7,10 @@ them, counting only lines that signal a breaking change (a leading Changed, Remo
 Renamed or Breaking, or a phrase such as "no longer" or "replaced"). Keep the table one item per
 row, written as a code span.
 
+The weekly run is opt-in, so forks made from this template stay quiet: set the repository variable
+`CC_DRIFT_CHECK` to `true` (Settings, Secrets and variables, Actions, Variables) to enable the
+schedule. A manual `workflow_dispatch` run works without it.
+
 How the table was built: on 2026-12-13, against `origin/main` at `69b2ad2`, by searching the whole
 tree (excluding `.git`, `uv.lock`, `CHANGELOG.md`, `docs/research/` and `docs/audits/`) for `claude`
 invocations and their flags in scripts, Makefiles and docs; for `CLAUDE_*`, `ANTHROPIC_*`,
