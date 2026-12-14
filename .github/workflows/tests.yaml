@@ -1,0 +1,32 @@
+# Run the Python tests in tests/ (stdlib-only code under scripts/, so only pytest is installed).
+# Like bats.yaml, this installs a pinned tool with the runner's own python3 instead of a setup action.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pytest
+        # A venv, because the runner's system Python is externally managed (PEP 668).
+        # 9.2.0 matches uv.lock.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pytest==9.2.0
+
+      - name: Run pytest
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" -m pytest tests
