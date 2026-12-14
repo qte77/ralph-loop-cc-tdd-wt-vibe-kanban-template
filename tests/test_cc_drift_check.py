@@ -271,3 +271,49 @@ def test_headings_inside_fenced_code_blocks_are_skipped():
     # a fenced heading must not be the "first heading" either
     with pytest.raises(d.DriftError):
         d.check("```\n## 2.1.9\n```\n\n## v3\n", INVENTORY, "2.0.0")
+
+
+NARROW_INVENTORY = """\
+| Kind | Item | Set in |
+| --- | --- | --- |
+| flag | `claude -p` | `ralph/scripts/ralph.sh:400` |
+| setting | `permissions.deny` | `.claude/settings.json:19` |
+| setting | `env block` | `.claude/settings.json:2` |
+"""
+
+
+def _hit(line: str) -> bool:
+    items = d.parse_inventory(NARROW_INVENTORY)
+    return any(d._line_matches(line, it) for it in items)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "- Changed `claude -p` to exit 1 when a skill cannot build its prompt",
+        "- Removed support for claude -p with a custom flag",
+        "- Changed `permissions.deny` rules to apply in every mode",
+        "- Changed the settings `env` block to apply only from user settings",
+        "- Changed `env` block handling in project settings",
+    ],
+)
+def test_narrowed_entries_match_template_usage(line):
+    assert _hit(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "- Changed `-p` and SDK runs to wait for subagents",
+        "- Changed plugins fetched during a headless first start (`-p`, Agent SDK)",
+        "- Changed `claude -p-extra` output",
+        "- Changed `permissions` handling for plugins",
+        "- Changed the `/permissions` rule details view",
+        "- Changed `permissions.allow` prompts",
+        "- Changed a mod's `$.env.set` to resolve with `{}`",
+        "- Changed edits to `.env` and similar files in the new look",
+        "- Changed `allowedMcpServers` for stdio servers that use `${VAR}` only in `env`",
+    ],
+)
+def test_narrowed_entries_ignore_generic_mentions(line):
+    assert not _hit(line)

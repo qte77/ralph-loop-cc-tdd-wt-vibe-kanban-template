@@ -124,6 +124,10 @@ def _line_matches(line: str, item: Item) -> bool:
     pat = _bounded(item.item)
     if item.kind in ("flag", "env"):
         return bool(pat.search(line))
+    if " " in item.item:
+        # A multi-word setting (`env block`) is a phrase: words may be split by backticks.
+        words = (re.escape(w) for w in item.item.split())
+        return bool(re.search(r"(?<![\w-])" + r"[\s`]+".join(words) + r"(?![\w-])", line, ASCII))
     # Bare words (setting keys, hook events) collide with prose: code spans only.
     return any(pat.search(span) for span in CODE_SPAN.findall(line))
 
