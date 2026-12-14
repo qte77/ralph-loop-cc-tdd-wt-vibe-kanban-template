@@ -45,7 +45,7 @@ declaring a **capability descriptor** so the engine can route safely.
 
 **Driver contract** (unchanged shape from UserStory.md `agent.Driver`):
 
-```
+```text
 Invoke(ctx, InvokeOpts{ prompt, workdir, model, provider, env, timeout }) -> (Result{ exitCode, stdout, committed }, error)
 ```
 
@@ -155,13 +155,13 @@ WebSocket for dashboards" item in [`ralph/TODO.md`](../../ralph/TODO.md).
 
 **Event schema:**
 
-```
+```text
 Event { ts, run_id, worktree, story_id, type, payload }
 ```
 
 **Event vocabulary** (the US-7 Kanban status table is the story-status subset):
 
-```
+```text
 run.started · worktree.created · story.selected · tdd.red · tdd.green
 validate.started · validate.passed · validate.failed · fix.attempt
 story.passed · story.failed · story.aborted · worktree.scored
