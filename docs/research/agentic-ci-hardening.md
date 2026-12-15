@@ -1,14 +1,15 @@
 # Agentic CI for Ralph consumers: hardened design
 
-**Status:** design for a tier 3 review, 2026-12-14, revised 2026-12-15 after the first review. No workflow
-code until it is reviewed.
+**Status:** design of 2026-12-14, reviewed and revised 2026-12-15. The template part (section 4) was built on
+2026-12-15 and this document describes it as built. The consumer part is not built yet.
 **Scope:** the weekly workflow in `qte77/learnings-ralphy` and `qte77/research-ralphy` (both public), and
 the Ralph loop changes it needs. Owner decisions so far: keep the job in CI but harden it; agentic CI is
 allowed when each job has a tier 3 review and the controls below.
 
 ## 1. Where things stand
 
-Checked on 2026-12-14 against this template at `113a921` and both consumers' `main`.
+Checked on 2026-12-14 against this template at `113a921` and both consumers' `main`. This section is that
+snapshot: the line numbers and the behaviour are from before the template changes in section 4.
 
 - **Inert today.** Neither consumer has an `ANTHROPIC_API_KEY` secret, the schedule is commented out, and
   only `workflow_dispatch` remains.
@@ -166,17 +167,19 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
   is the other one, and CI does not use it.
   - This design rewrites the prompts instead (3.4), so the first version needs no plugin.
 - **No unpinned installs in the agent job.** That rules out `npx`, `npm -g` without a version, and
-  `pip install` without a lockfile. The template's `Makefile:90` installs the CLI unpinned; CI must not
-  call that target.
+  `pip install` without a lockfile. The template's `make setup_claude_code` installs the CLI unpinned; CI
+  must not call that target.
 
 ### 3.3 Flags on every `claude -p` call
 
-- A CI mode in `lib/common.sh` adds these flags to every call the loop makes:
+- A CI mode in `lib/common.sh` (`RALPH_CI_MODE`) adds these flags to every call the loop makes:
   - `--bare`
-  - `--setting-sources user`
+  - `--restricted`
   - `--permission-mode dontAsk --permission-prompts none`
   - `--tools` with only the names of the built-in tools a story needs
   - `--allowedTools` with the edit tools and one Bash pattern per build and test command
+  - `--disallowedTools` with the deny rules of `.claude/settings.json`, because `--restricted` does not load
+    that file. A test keeps the two lists equal.
   - `--max-turns`
   - `--max-budget-usd`
 - `--tools` and `--allowedTools` do different jobs, and the set needs both:
@@ -184,27 +187,59 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
   - `--allowedTools` takes permission rules, such as a Bash pattern, for calls that run without a prompt.
   - `dontAsk` denies every call that would prompt. Without `--allowedTools`, every edit and build command is
     denied and the loop does nothing.
-- What the flags do (vendor docs, read 2026-12-14 and 2026-12-15):
+- The allow-list carries the weight, not the deny rules. Name exact build and test commands: no
+  `Bash(git:*)`, no bare interpreter and no shell. With `Bash(git:*)` allowed, `git -C . push` ran despite the
+  deny rule. With an exact list it was denied.
+- What the flags do (vendor docs and `claude --help`, read 2026-12-14 and 2026-12-15):
   - `--bare` skips auto-discovery of hooks, skills, MCP servers and `CLAUDE.md`.
-  - `--setting-sources user` turns off project configuration such as `.claude/settings.json`, `CLAUDE.md` and
-    `.mcp.json` (`debug-your-config`). `.claude/settings.local.json` belongs to the separate `local` source,
-    per the Agent SDK's source table. The implementation still needs a test that writes a local settings
-    file with an allow rule and an `env` value, and checks that neither applies.
-  - Some files load regardless. `~/.claude/settings.json` is the `user` source itself, and managed settings
-    still apply. The SDK docs list `~/.claude.json` as always read; that this holds for the CLI flag is
-    inferred.
+  - `--restricted` ignores the user, project and local settings files. Managed settings and `--settings`
+    still apply. It replaces the `--setting-sources user` of the first design, which still loads
+    `~/.claude/settings.json`.
 - These flags are hygiene, not a boundary:
-  - Code the agent runs can write `~/.claude/settings.json` or any other file. Hosted runners give
-    passwordless `sudo`.
+  - Code the agent writes runs in `make validate`, as the runner's user. Hosted runners give that user
+    passwordless `sudo`, so it can change any file, the CLI and managed settings included.
   - So one iteration can loosen the next one's settings. That gains nothing the agent did not already
     have through `make validate`, and the job boundary still holds.
-- `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` strips the API key from the processes Claude Code starts. Two
-  limits:
-  - It does not cover `make validate`, which `ralph.sh` starts.
+- `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` strips the API key from the processes Claude Code starts. CI mode
+  requires it.
+  - **It needs a sandbox.** Bash then runs under bubblewrap. That takes the `bubblewrap` and `socat` packages
+    and the right to create user namespaces. Without them every Bash call failed, so `ralph_ci_check` tries
+    `bwrap` first and refuses the run. The consumer workflow installs both packages before the loop. Nothing
+    in the runner's kernel or AppArmor settings was changed for this.
+  - **It changes the permission mode.** `claude` warns that the mode is forced to `default`. Calls outside
+    the allow-list were still denied, because `--permission-prompts none` leaves nobody to ask.
+  - **It does not cover the loop's own `make validate`,** which `ralph.sh` starts outside the sandbox.
+  - **It does not close the network.** The agent's Bash calls could reach the internet.
   - Per the env-vars docs it leaves `GITHUB_TOKEN` in place, which is one more reason the agent job
     holds no write token.
 - Running validation with `env -u ANTHROPIC_API_KEY` keeps the key out of test output and logs. It is no
   boundary either: a process running as the same user can still read the parent's environment.
+
+**Probe results.** CLI 2.1.347 with a dummy key against a fake API on localhost, 2026-12-15. The runs show what
+the CLI did with scripted tool calls, not how a model behaves.
+
+| Case | Result | Where |
+|---|---|---|
+| Local settings file with an allow rule and an `env` value, `--bare` alone | both apply | Codespace |
+| The same with `--restricted` | neither applies | hosted, Codespace |
+| User settings with an allow rule, `--restricted` | not applied | hosted, Codespace |
+| `--restricted` with `bypassPermissions` | refused, exit 1 | hosted, Codespace |
+| File outside the project, `--restricted` | Read refused | hosted, Codespace |
+| The five deny rules against broad `Bash(git:*)` and `Bash(gh:*)` | all denied | hosted, Codespace |
+| `git push` chained with `&&` or `;`, or in `$(...)`, broad allow | denied | hosted, Codespace |
+| `git -C . push`, broad allow | **ran** | hosted, Codespace |
+| `git -C . push`, exact allow-list | denied | hosted, Codespace |
+| Turn limit and budget reached | exit 1, cost in the JSON | hosted, Codespace |
+| Killed call | exit 124, no output | hosted, Codespace |
+| Env scrub without a working sandbox | every Bash call fails | hosted, Codespace |
+| Env scrub with `bubblewrap` and `socat` | key gone, Bash works, push denied | hosted |
+| Whole loop in CI mode with the scrub: one story passed, with its commits | works | hosted |
+| Key in the agent's Bash, scrub on: own environment and `/proc/*/environ` | not found | hosted |
+| Key in the loop's `make validate`: own environment | not found | hosted |
+| Key in the loop's `make validate`: `/proc/*/environ` | **readable** | hosted |
+
+The hosted runs are 49550094606, 49550354526 and 49551131259 in this repository, on `ubuntu-latest`. Their
+logs expire.
 
 ### 3.4 Inputs from the repo or public sources only
 
@@ -222,8 +257,8 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
 
 ### 3.5 Agent-written prompt text
 
-- **`REQUESTS.md`.** CI does not inject it. A new switch skips `ralph.sh:325-329`, and the PR job rejects
-  any change to the file.
+- **`REQUESTS.md`.** CI does not inject it: `RALPH_REQUESTS_ENABLED=false` skips it, and CI mode always does. The
+  PR job rejects any change to the file.
 - **`LEARNINGS.md`.** CI keeps it, because the loop is meant to update it.
   - The PR body puts its diff first, labelled as text that every later prompt will include. The
     reviewer then reads it as prompt text, not as notes.
@@ -269,11 +304,15 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
   - `--max-budget-usd` stops one run once estimated spend reaches the amount, and spend can overshoot it.
   - It is per invocation, so it does not bound a loop of many calls.
   - The hard bounds are the Console spend limit and the job's `timeout-minutes`.
-- **A run-wide limit in the loop.** Ralph has none today: `RALPH_COST_LIMIT` is per call.
+- **A run-wide limit in the loop** (`lib/run_cost.sh`, CI mode only). `RALPH_COST_LIMIT` stays per call.
   - In CI mode, each call writes its result as `--output-format json`.
-  - The loop adds `total_cost_usd` after each call and stops at `RALPH_RUN_COST_LIMIT`. The docs call that
-    figure a client-side estimate that can differ from the bill.
-  - A call that was killed may leave no result. The loop then counts the per-call cap as spent and stops.
+  - The loop adds `total_cost_usd` after each call and starts no new call at `RALPH_RUN_COST_LIMIT`. The docs
+    call that figure a client-side estimate that can differ from the bill.
+  - Worst case: the run limit, plus one per-call limit, plus that call's overshoot. A running call is not
+    stopped.
+  - A call that was killed leaves no result. The loop then counts the per-call limit as spent and stops.
+  - Reaching the limit exits 0, because the stories done so far are valid output. The spend and the stop
+    reason are in `run_cost.json`, which the consumer's JSON summary has to report.
   - CI needs no human-readable stream, which is what blocked this in #90.
 - Start with fewer iterations than today's 25, and raise them only after reviewed runs.
 - **Schedule.** A required reviewer turns a weekly schedule into a weekly approval.
@@ -289,15 +328,16 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
 - `ralph_init_loop` and the Makefile's slash-skill calls.
 - The parallel path: worktrees, judge, `/security-review` and `/review-learnings`.
   - CI calls the single-loop script directly instead of `make ralph_run`.
-  - The implementation confirms that none of those calls is reached.
+  - `parallel_ralph.sh` and the Makefile's slash-skill targets refuse to run in CI mode, so none of those
+    calls is reached.
 - Unpinned installs, and anything from `vibe.sh`.
 
 ## 4. Changes, after review
 
-**This template**, each with bats tests:
+**This template**, built 2026-12-15, each with bats tests:
 
-1. A CI mode in `lib/common.sh` that adds the 3.3 flags to every `claude -p` call, the Makefile's
-   included.
+1. A CI mode in `lib/common.sh` that adds the 3.3 flags to every `claude -p` call in `ralph.sh`. The other
+   entry points refuse to run in it.
 2. Validation runs without `ANTHROPIC_API_KEY` in its environment.
 3. A switch that skips the `REQUESTS.md` injection.
 4. A run-wide cost limit from JSON results.
@@ -322,6 +362,8 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
 ## 5. Residual risk for the owner to accept
 
 - **Code the agent writes can read the key and send it anywhere.**
+  - The env scrub (3.3) closes the direct way, through the agent's Bash calls. The loop's `make validate` stays
+    open: it runs agent-written tests as the same user, outside the sandbox.
   - Hosted runners have open egress.
   - The spend limit and the dedicated workspace bound the damage. Rotate the key after any run that
     looks wrong.
@@ -340,15 +382,15 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
   `main`. paperverse `.github/workflows/sync-real-feed.yml` on `main`. The cc-meta `SKILL.md` files in
   `qte77/claude-code-plugins`.
 - **Claude Code docs** (code.claude.com, read 2026-12-14 and 2026-12-15): `cli-reference`, `env-vars`,
-  `headless`, `permissions`, `permission-modes`, `debug-your-config`, `agent-sdk/claude-code-features`. Plus
-  `claude --help` for 2.1.347.
+  `headless`, `permissions`, `permission-modes`, `sandbox-setup`, `debug-your-config`,
+  `agent-sdk/claude-code-features`. Plus `claude --help` for 2.1.347.
+- **Probes:** the runs listed in 3.3.
 - **GitHub docs** (docs.github.com, read 2026-12-15): dependency caching, `GITHUB_TOKEN`, deployments and
   environments, secure use, storing artifacts, repository Actions settings, GitHub App permissions, and the
   GraphQL `createCommitOnBranch` and `FileChanges` entries.
 - **Not verified here:**
   - that a push, a branch update or a run approval with a user credential ends the delay as the one observed
     reopen did, and that such a credential can approve a waiting environment deployment (3.1, 3.6);
-  - that `--setting-sources user` keeps `.claude/settings.local.json` out in practice (3.3, test planned);
   - whether a `createCommitOnBranch` commit made with `GITHUB_TOKEN` is signed (3.1, the S4o path);
   - whether GitHub refuses a workflow edit from an App without the "Workflows" permission (3.1);
   - who can read artifacts and logs of a public repository. The docs page only says read access is needed

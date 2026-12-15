@@ -20,25 +20,33 @@ tree (excluding `.git`, `uv.lock`, `CHANGELOG.md`, `docs/research/` and `docs/au
 invocations and their flags in scripts, Makefiles and docs; for `CLAUDE_*`, `ANTHROPIC_*`,
 `BASH_MAX_*` and other CC variables; for the top-level keys of `.claude/settings.json`; and for hook
 events (`hooks`, `SessionStart`, `PreToolUse`, `PostToolUse`). Line numbers drift; re-run the search
-when editing. Flags that appear only in comments or prose are marked "docs only".
+when editing. Flags that appear only in comments or prose are marked "docs only". The CI mode rows
+were added, and the shifted line numbers refreshed, on 2026-12-15.
 
 | Kind | Item | Set in |
 | --- | --- | --- |
-| flag | `claude -p` | `ralph/scripts/ralph.sh:278`, `:400`, `:493`; `ralph/scripts/parallel_ralph.sh:896`, `:944`; `ralph/scripts/lib/judge.sh:118`; `ralph/scripts/lib/compound.sh:436`; `Makefile:155`, `:159`, `:162`, `:166` |
-| flag | `--model` | `ralph/scripts/ralph.sh:278`, `:400`, `:493`; `ralph/scripts/parallel_ralph.sh:896`; `ralph/scripts/lib/judge.sh:118`; `ralph/scripts/lib/compound.sh:436` |
-| flag | `--permission-mode` | `ralph/scripts/lib/common.sh:98` (value from `RALPH_PERMISSION_MODE`, `ralph/scripts/lib/config.sh:60`) |
-| flag | `--permission-prompts` | `ralph/scripts/lib/common.sh:98`; also matched as text by `ralph/scripts/watch.sh:41` and `ralph/scripts/lib/stop_ralph_processes.sh:30` |
-| flag | `--max-budget-usd` | `ralph/scripts/lib/common.sh:129` |
-| flag | `--session-id` | `ralph/scripts/ralph.sh:400` |
-| flag | `--resume` | `ralph/README.md:385` (docs only; `ralph/scripts/ralph.sh:228` comment) |
-| flag | `--tools` | `ralph/scripts/lib/compound.sh:436` |
+| flag | `claude -p` | `ralph/scripts/ralph.sh:286`, `:414`, `:513`; `ralph/scripts/parallel_ralph.sh:899`, `:947`; `ralph/scripts/lib/judge.sh:118`; `ralph/scripts/lib/compound.sh:436`; `Makefile:160`, `:165`, `:169`, `:174` |
+| flag | `--model` | `ralph/scripts/ralph.sh:286`, `:414`, `:513`; `ralph/scripts/parallel_ralph.sh:899`; `ralph/scripts/lib/judge.sh:118`; `ralph/scripts/lib/compound.sh:436` |
+| flag | `--permission-mode` | `ralph/scripts/lib/common.sh:104` (value from `RALPH_PERMISSION_MODE`, `ralph/scripts/lib/config.sh:61`; always `dontAsk` in CI mode) |
+| flag | `--permission-prompts` | `ralph/scripts/lib/common.sh:104`; also matched as text by `ralph/scripts/watch.sh:41` and `ralph/scripts/lib/stop_ralph_processes.sh:30` |
+| flag | `--max-budget-usd` | `ralph/scripts/lib/common.sh:235` |
+| flag | `--session-id` | `ralph/scripts/ralph.sh:414` |
+| flag | `--resume` | `ralph/README.md:389` (docs only; `ralph/scripts/ralph.sh:229` comment) |
+| flag | `--tools` | `ralph/scripts/lib/compound.sh:436`; `ralph/scripts/lib/common.sh:132` (CI mode) |
 | flag | `--strict-mcp-config` | `ralph/scripts/lib/compound.sh:436` |
-| flag | `--append-system-prompt` | `ralph/scripts/ralph.sh:295` |
-| flag | `--version` | `Makefile:91` |
-| env | `ANTHROPIC_API_KEY` | `.env.example:2` |
+| flag | `--append-system-prompt` | `ralph/scripts/ralph.sh:306` |
+| flag | `--bare` | `ralph/scripts/lib/common.sh:131` (CI mode) |
+| flag | `--restricted` | `ralph/scripts/lib/common.sh:131` (CI mode) |
+| flag | `--allowedTools` | `ralph/scripts/lib/common.sh:133` (CI mode) |
+| flag | `--disallowedTools` | `ralph/scripts/lib/common.sh:134` (CI mode) |
+| flag | `--max-turns` | `ralph/scripts/lib/common.sh:135` (CI mode) |
+| flag | `--output-format` | `ralph/scripts/lib/common.sh:136` (CI mode) |
+| flag | `--version` | `Makefile:95` |
+| env | `ANTHROPIC_API_KEY` | `.env.example:2`; removed for validation by `ralph/scripts/ralph.sh:438`, `:522` |
 | env | `BASH_MAX_OUTPUT_LENGTH` | `.claude/settings.json:3` |
 | env | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | `.claude/settings.json:4`; read by `.claude/scripts/statusline.sh:117` to `:124` |
-| env | `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` | `Makefile:179`, `:203` |
+| env | `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` | `Makefile:187`, `:211` |
+| env | `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` | `ralph/scripts/lib/common.sh:194` (CI mode) |
 | setting | `env block` | `.claude/settings.json:2` |
 | setting | `enabledPlugins` | `.claude/settings.json:6` |
 | setting | `extraKnownMarketplaces` | `.claude/settings.json:7` |
@@ -50,8 +58,7 @@ Hook events: none found. `.claude/settings.json` has no `hooks` key, and none of
 Makefiles. No row is listed, so the checker has nothing to match for this kind.
 
 Not counted: `CLAUDE_ARGS` in `ralph/scripts/ralph.sh` is a shell array of the flags above, not a CC
-variable. `--output-file` is not a `claude` flag in this repo. `--output-format` appears only as a
-future need in `docs/plans/2026-11-17-0001-template-backlog.md:86`.
+variable. `--output-file` is not a `claude` flag in this repo.
 
 ## Owner decisions (2026-12-14, from issue #129)
 
@@ -60,7 +67,7 @@ future need in `docs/plans/2026-11-17-0001-template-backlog.md:86`.
    `docs/research/engine-model-ui-adapter-contracts.md` now show
    `["-p", "--permission-mode", "auto", "--permission-prompts", "none"]`, the non-bypass mode
    `ralph/README.md` describes. No text in the repo is about a sandboxed container, devcontainer or VM,
-   so the bypass flag stays only as history: the "previous default" note at `ralph/README.md:649`, the
+   so the bypass flag stays only as history: the "previous default" note at `ralph/README.md:653`, the
    `RALPH_PERMISSION_MODE=bypassPermissions` override, and `ralph/docs/prd.json:40` (a story
    description).
 2. **`CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000` instead of `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50`.**
