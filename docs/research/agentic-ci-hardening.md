@@ -125,7 +125,7 @@ that, so the first version of this design could never open a PR. Instead:
 - Checks out the subject again, clean, at that same commit with `persist-credentials: false`, and downloads the
   artifact into `RUNNER_TEMP`, never into a checkout.
 - Before reading the artifact, checks that it holds exactly the expected names, that each is a regular file,
-  and that each is under a size limit.
+  and that each is under a size limit: 256 KB for the patch, 64 KB for the summary.
 - Applies the patch with `git apply --index`, then judges git's own parse of the result, never the patch
   text: `git diff --cached --raw -z --no-renames <base SHA>`. It stops unless every entry passes:
   - the path is on the allow-list and hits no reject rule (3.5). Deletions count, and with
@@ -135,7 +135,10 @@ that, so the first version of this design could never open a PR. Instead:
 - Rejects what a reviewer could not see in the patch: binary changes, text that is not valid UTF-8, and added
   lines with control, format, zero-width or bidirectional characters other than a tab. The message names the
   file, the line and the character.
-- Writes a fresh patch from its own index. No byte of the agent's patch file is committed as received.
+- Rejects more than 50 changed files and a path of more than 200 characters, so the PR text can name every
+  file.
+- Writes a fresh patch from its own index. No byte of the agent's patch file is committed as received. The
+  fresh patch has the same 256 KB limit, because a short patch can copy a large file many times.
 - Commits exactly one file, that patch, through the GraphQL `createCommitOnBranch` mutation, as S4o does.
   - GitHub's docs say such commits are "automatically signed by GitHub if supported". Whether that covers
     this token is not stated, so it stays a test. A `git push` from the job would be unsigned.
@@ -143,14 +146,16 @@ that, so the first version of this design could never open a PR. Instead:
     GraphQL schema, queried 2026-12-15). The patch file needs no other mode than `100644`.
 - The branch name is built from the run ID only.
 - Agent text (the learnings diff and the JSON summary) is untrusted in the PR body too: cap its length, put it
-  in a code fence longer than any backtick run in it, and neutralise closing keywords and @mentions.
+  in a code fence longer than any backtick run in it, and neutralise closing keywords and @mentions. Only the
+  prompt diff and the story list may be cut, and the text says so. A text over GitHub's 65536 characters is an
+  error, not a shorter text.
 - Agent text reaches shell steps only through files and `env:`, never through `${{ }}`.
 - The PR body says the PR is agent-generated and needs a tier 3 review. No auto-merge. It also has, in this order:
   - the base commit, the run, and the cost and story results, labelled as claims;
-  - the diff of text that later prompts include (3.5);
-  - the changed files that belong to the CI guards: the flags, the limits, the checks, their tests and this
-    design. A fixed list and a search for guard names pick them. A guard can still be weakened from a file
-    that neither finds, and the PR text says so;
+  - the changed files that later prompts include (3.5), by name and size of the change, then their diff;
+  - the changed files that belong to the CI guards: the flags, the limits, the checks, their tests, this
+    design, and the libraries that `ralph.sh` loads into the same shell. A fixed list and a search for guard
+    names pick them. A guard can still be weakened from a file that neither finds, and the PR text says so;
   - the other files and the stories;
   - the steps to apply the patch.
 
@@ -341,8 +346,10 @@ out of its own environment and read the cost from the output stream. Those two c
         (tested with v0.24.2), and a `.jsonc` there can load a custom rule file.
       - Agent instructions: `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`. A nested one, such as
         `docs/CLAUDE.md`, would instruct later dev sessions.
-      - Build: `Makefile*`, `package.json`, `package-lock.json`, `pyproject.toml`, `uv.lock` and
-        `requirements*.txt`.
+      - Build: `Makefile*`, `GNUmakefile*`, `package.json`, `package-lock.json`, `pyproject.toml`, `uv.lock`
+        and `requirements*.txt`.
+      - Names that tools can misread: a component that ends in a dot, which Windows drops, or starts with a
+        dash, which a command can take for an option.
     - By path: `ralph/scripts/ci/`, so a run cannot change the checks that judge the next one, and
       `docs/plans/`.
     - Everything that is not on the list, such as `ralph/REQUESTS.md`, `src/` and `tests/`.
