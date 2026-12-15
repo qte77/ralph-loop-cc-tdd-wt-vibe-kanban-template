@@ -149,7 +149,7 @@ ralph_validate_json:  ## Internal: Validate prd.json syntax
 
 test_bats:  ## Run BATS tests for Ralph scripts
 	if command -v bats > /dev/null 2>&1; then \
-		bats ralph/scripts/tests/*.bats --tap; \
+		bats ralph/scripts/tests/*.bats ralph/scripts/ci/*.bats --tap; \
 	else \
 		echo "bats not installed — skipping BATS tests"; \
 	fi

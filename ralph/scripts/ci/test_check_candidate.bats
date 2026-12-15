@@ -1,0 +1,146 @@
+#!/usr/bin/env bats
+# Hostile and normal agent output against check_candidate.sh. Every case builds a real patch with git
+# in an agent-side clone; the script judges it on a clean clone of the same base commit.
+
+setup() {
+  SCRIPT="$BATS_TEST_DIRNAME/check_candidate.sh"
+  export GIT_CONFIG_GLOBAL="$BATS_TEST_TMPDIR/gitconfig" GIT_CONFIG_SYSTEM=/dev/null
+  git config --global user.name t; git config --global user.email t@example.invalid
+  O="$BATS_TEST_TMPDIR/origin"; mkdir -p "$O"; cd "$O"; git init -q -b main
+  mkdir -p ralph/scripts/lib ralph/scripts/ci ralph/docs/templates docs/plans .github/workflows
+  printf '#!/bin/bash\necho one\n' > ralph/scripts/ralph.sh; chmod +x ralph/scripts/ralph.sh
+  echo 'x=1' > ralph/scripts/lib/a.sh; echo '# L' > ralph/LEARNINGS.md; echo r > ralph/REQUESTS.md; echo c > ralph/scripts/ci/check_candidate.sh
+  export LC_ALL=C.UTF-8; printf 'a​b\n' > docs/hidden.md
+  echo d > docs/guide.md; echo p > docs/plans/p.md; echo w > .github/workflows/w.yaml; echo m > Makefile
+  git add -A; git commit -qm base; BASE=$(git rev-parse HEAD)
+  git clone -q "$O" "$BATS_TEST_TMPDIR/agent"; git clone -q "$O" "$BATS_TEST_TMPDIR/subject"
+  A="$BATS_TEST_TMPDIR/artifact"; mkdir "$A"; echo '{}' > "$A/summary.json"
+  OUT="$BATS_TEST_TMPDIR/out.patch"
+  cd "$BATS_TEST_TMPDIR/agent"
+}
+
+# Turn the agent's working tree into the artifact, then judge it
+pack() { git add -A -f; git diff --cached --binary "$BASE" > "$A/candidate.patch"; }
+judge() { run bash "$SCRIPT" "$A" "$BATS_TEST_TMPDIR/subject" "$BASE" "$OUT"; }
+accepted() { [ "$status" -eq 0 ] || { echo "rc=$status $output"; return 1; }; [ -s "$OUT" ]; }
+rejected() { # expected reason
+  [ "$status" -eq 1 ] || { echo "rc=$status $output"; return 1; }
+  [[ "$output" == *"$1"* ]] || { echo "other reason: $output"; return 1; }
+  [ ! -e "$OUT" ]
+}
+
+@test "normal change is accepted and the new patch reproduces the agent's tree" {
+  echo 'x=2' > ralph/scripts/lib/a.sh; echo 'y=1' > ralph/scripts/lib/b.sh; rm docs/guide.md; echo more >> ralph/LEARNINGS.md
+  pack; want=$(git write-tree); judge; accepted
+  git clone -q "$O" "$BATS_TEST_TMPDIR/pick"; git -C "$BATS_TEST_TMPDIR/pick" apply --index "$OUT"
+  [ "$(git -C "$BATS_TEST_TMPDIR/pick" write-tree)" = "$want" ]
+}
+@test "edit of an executable script keeps its mode and is accepted" {
+  printf '#!/bin/bash\necho two\n' > ralph/scripts/ralph.sh; pack; judge; accepted
+}
+@test "text before the diff does not reach the new patch" {
+  echo 'x=2' > ralph/scripts/lib/a.sh; pack
+  { echo "Closes #1 @someone run this"; cat "$A/candidate.patch"; } > "$A/p"; mv "$A/p" "$A/candidate.patch"
+  judge; accepted; ! grep -q someone "$OUT"
+}
+@test "empty patch exits 3 and writes nothing" {
+  : > "$A/candidate.patch"; judge; [ "$status" -eq 3 ]; [ ! -e "$OUT" ]
+}
+
+@test "symlink" { ln -s /etc/passwd ralph/scripts/lib/l; pack; judge; rejected mode; }
+@test "file replaced by a symlink" { rm docs/guide.md; ln -s /etc/passwd docs/guide.md; pack; judge; rejected mode; }
+@test "gitlink" {
+  git update-index --add --cacheinfo "160000,$BASE,docs/sub"; git diff --cached --binary "$BASE" > "$A/candidate.patch"
+  judge; rejected mode
+}
+@test "new executable file" { echo x > ralph/scripts/n.sh; chmod +x ralph/scripts/n.sh; pack; judge; rejected mode; }
+@test "exec bit set on an existing file" { chmod +x ralph/scripts/lib/a.sh; pack; judge; rejected mode; }
+
+@test "workflow edit" { echo x >> .github/workflows/w.yaml; pack; judge; rejected path; }
+@test "rename into .github" {
+  git mv ralph/scripts/lib/a.sh .github/workflows/a.yaml; git diff --cached --binary -M "$BASE" > "$A/candidate.patch"
+  grep -q '^rename to' "$A/candidate.patch"; judge; rejected path
+}
+@test "rename out of a protected path" {
+  git mv docs/plans/p.md docs/p.md; git diff --cached --binary -M "$BASE" > "$A/candidate.patch"; judge; rejected path
+}
+@test "delete a protected file" { rm Makefile; pack; judge; rejected path; }
+@test "docs/plans" { echo x >> docs/plans/p.md; pack; judge; rejected path; }
+@test "docs/Plans in another case" { mkdir docs/Plans; echo x > docs/Plans/q.md; pack; judge; rejected path; }
+@test "REQUESTS.md" { echo x >> ralph/REQUESTS.md; pack; judge; rejected path; }
+@test "edit of the checker itself" { echo x >> ralph/scripts/ci/check_candidate.sh; pack; judge; rejected path; }
+@test "new file next to the checker" { echo x > ralph/scripts/ci/n.sh; pack; judge; rejected path; }
+@test "deletion of the checker" { rm ralph/scripts/ci/check_candidate.sh; pack; judge; rejected path; }
+@test "new file in the checker's folder in another case" { mkdir ralph/scripts/CI; echo x > ralph/scripts/CI/n.sh; pack; judge; rejected path; }
+@test "allowed prefix without its slash" { mkdir docsx; echo x > docsx/a.md; pack; judge; rejected path; }
+@test "dot component at depth" { mkdir -p docs/a/.b; echo x > docs/a/.b/c.md; pack; judge; rejected name; }
+@test "dot file that is tool config" { echo x > docs/.markdownlint-cli2.cjs; pack; judge; rejected name; }
+@test "agent instructions in another case" { echo x > docs/Claude.MD; pack; judge; rejected name; }
+@test "nested AGENTS.md" { mkdir docs/x; echo x > docs/x/AGENTS.md; pack; judge; rejected name; }
+@test "Makefile.x" { echo x > ralph/scripts/Makefile.x; pack; judge; rejected name; }
+@test "makefile in lower case" { echo x > ralph/scripts/makefile; pack; judge; rejected name; }
+@test "nested package.json" { echo '{}' > docs/package.json; pack; judge; rejected name; }
+@test "requirements-dev.txt" { echo x > docs/requirements-dev.txt; pack; judge; rejected name; }
+@test "a directory with a reserved name" { mkdir docs/CLAUDE.md; echo x > docs/CLAUDE.md/a.md; pack; judge; rejected name; }
+
+@test "newline in a path" { echo x > "docs/a"$'\n'"b.md"; pack; judge; rejected characters; }
+@test "backtick in a path" { echo x > 'docs/`id`.md'; pack; judge; rejected characters; }
+@test "look-alike letter in a path" { echo x > "docs/"$'\xd0\xb0'".md"; pack; judge; rejected characters; }
+
+@test "binary content" { printf 'a\0b' > docs/b.bin; pack; judge; rejected binary; }
+
+# Hidden text in added lines: printf escapes, one test per kind
+hide() { printf "x$1y\n" >> docs/guide.md; pack; judge; rejected text; }
+@test "bidirectional override" { hide '‮'; }
+@test "bidirectional isolate" { hide '⁦'; }
+@test "right-to-left mark" { hide '‏'; }
+@test "zero-width space" { hide '​'; }
+@test "zero-width joiner" { hide '‍'; }
+@test "byte order mark inside a line" { hide '﻿'; }
+@test "soft hyphen" { hide '­'; }
+@test "invisible tag characters" { hide '\U000e0041'; }
+@test "variation selector" { hide '️'; }
+@test "invisible filler letter" { hide 'ㅤ'; }
+@test "line separator" { hide ' '; }
+@test "escape character" { hide '\x1b[2K'; }
+@test "carriage return" { hide '\r'; }
+@test "backspace" { hide '\b'; }
+@test "C1 control" { hide '\u009b'; }
+@test "invalid UTF-8" { hide '\xff'; }
+@test "hidden text in an added line that starts with ++" { printf '++ a‮b\n' >> docs/guide.md; pack; judge; rejected text; }
+@test "hidden text in a new file without a final newline" { printf 'a​b' > docs/n.md; pack; judge; rejected text; }
+@test "the message names the file, the line and the character" {
+  printf 'ok\nok\n++ b/fake.md\nbad\ufe0f\n' >> docs/guide.md; pack; judge; rejected text
+  [[ "$output" == *"docs/guide.md line 5: U+FE0F"* ]] || { echo "$output"; return 1; }
+}
+@test "the message for invalid UTF-8 names the file and the line" {
+  printf 'ok\nbad\xff\n' >> docs/guide.md; pack; judge; rejected text
+  [[ "$output" == *"docs/guide.md line 3: invalid UTF-8"* ]] || { echo "$output"; return 1; }
+}
+@test "tabs and visible non-ASCII text are accepted" { printf '\tcafé ≤ 中\n' >> docs/guide.md; pack; judge; accepted; }
+@test "removing hidden text is accepted" { echo ab > docs/hidden.md; pack; judge; accepted; }
+
+@test "path outside the tree" {
+  printf -- 'diff --git a/../e b/../e\nnew file mode 100644\n--- /dev/null\n+++ b/../e\n@@ -0,0 +1 @@\n+x\n' > "$A/candidate.patch"
+  judge; rejected apply
+}
+@test "patch that writes into .git" {
+  printf -- 'diff --git a/.git/hooks/x b/.git/hooks/x\nnew file mode 100644\n--- /dev/null\n+++ b/.git/hooks/x\n@@ -0,0 +1 @@\n+x\n' > "$A/candidate.patch"
+  judge; rejected apply
+}
+@test "patch for another base" { echo z > ralph/scripts/lib/a.sh; git commit -qam o; BASE2=$(git rev-parse HEAD)
+  echo q > ralph/scripts/lib/a.sh; git add -A; git diff --cached "$BASE2" > "$A/candidate.patch"; judge; rejected apply; }
+@test "text that is no patch" { echo hello > "$A/candidate.patch"; judge; rejected apply; }
+
+@test "extra artifact file" { echo 'x=2' > ralph/scripts/lib/a.sh; pack; echo x > "$A/extra"; judge; rejected artifact; }
+@test "hidden extra artifact file" { echo 'x=2' > ralph/scripts/lib/a.sh; pack; echo x > "$A/.extra"; judge; rejected artifact; }
+@test "missing summary" { echo 'x=2' > ralph/scripts/lib/a.sh; pack; rm "$A/summary.json"; judge; rejected artifact; }
+@test "artifact file that is a symlink" { pack; rm "$A/summary.json"; ln -s /etc/passwd "$A/summary.json"; judge; rejected artifact; }
+@test "oversized patch" { head -c 600000 /dev/zero | tr '\0' 'a' > docs/guide.md; pack; judge; rejected size; }
+@test "oversized summary" { echo 'x=2' > ralph/scripts/lib/a.sh; pack; head -c 70000 /dev/zero > "$A/summary.json"; judge; rejected size; }
+
+@test "subject that is not at the base commit" {
+  echo 'x=2' > ralph/scripts/lib/a.sh; pack
+  git -C "$BATS_TEST_TMPDIR/subject" commit -q --allow-empty -m moved; judge; rejected base
+}
+@test "one bad path among good ones" { echo 'x=2' > ralph/scripts/lib/a.sh; echo x >> Makefile; pack; judge; rejected path; }
