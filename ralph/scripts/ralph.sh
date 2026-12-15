@@ -420,7 +420,10 @@ run_quality_checks() {
 
     # Set up scaffold environment for validation
     adapter_env_setup
-    if timeout "$VALIDATION_TIMEOUT" make validate 2>&1 | tee "$error_log"; then
+    # Reason: validation runs project code an agent may have written, and it
+    # does not need the API key. This covers the loop's own validation only;
+    # commands the agent runs itself still see the key.
+    if timeout "$VALIDATION_TIMEOUT" env -u ANTHROPIC_API_KEY make validate 2>&1 | tee "$error_log"; then
         log_info "Quality checks passed"
         return 0
     else
@@ -502,7 +505,7 @@ fix_validation_errors() {
             local retry_log="$RALPH_TMP_DIR/validate_fix_${attempt}.log"
             if [ $attempt -lt $max_attempts ]; then
                 log_info "Running quick validation (attempt $attempt/$max_attempts)..."
-                if make validate_quick 2>&1 | tee "$retry_log"; then
+                if env -u ANTHROPIC_API_KEY make validate_quick 2>&1 | tee "$retry_log"; then
                     # Quick validation passed, run full validation to confirm
                     if run_quality_checks "$retry_log"; then
                         log_info "Full validation passed after fix attempt $attempt"
