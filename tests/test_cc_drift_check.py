@@ -180,6 +180,24 @@ def test_neutralise_mentions_and_fence():
     assert len(fence) >= 5  # longer than the 4-backtick run in the input
 
 
+def test_body_stays_under_the_github_limit_and_says_what_was_cut():
+    body = d.render_body("2.1.9", ["- " + "@`" * 5000] * 500)
+    assert len(body) < 65536  # GitHub rejects a longer issue body
+    assert "400 more" in body
+    assert "more" not in d.render_body("2.1.9", ["- x"] * 100).split("```")[2]
+
+
+def test_clean_run_names_the_newest_version_read(tmp_path, capsys):
+    cl = tmp_path / "cl.md"
+    inv = tmp_path / "inv.md"
+    cl.write_text(CHANGELOG)
+    inv.write_text(INVENTORY)
+    args = ["--changelog", str(cl), "--inventory", str(inv), "--out-dir", str(tmp_path / "out")]
+    newest = d.latest_version(CHANGELOG)
+    assert d.main([*args, "--baseline", "2.1.10"]) == 0
+    assert f"newest version read: {newest}" in capsys.readouterr().out
+
+
 def test_main_exit_codes_and_outputs(tmp_path, capsys):
     cl = tmp_path / "cl.md"
     inv = tmp_path / "inv.md"
