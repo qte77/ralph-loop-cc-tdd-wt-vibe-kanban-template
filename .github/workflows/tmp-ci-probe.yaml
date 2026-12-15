@@ -26,11 +26,8 @@ jobs:
           echo "$RUNNER_TEMP/claude-code/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Version
         run: claude --version
-      - name: Flag cases (round 3)
-        run: bash .github/tmp-ci-probe/run3.sh
-      - name: Env scrub, runner as it is
-        run: bash .github/tmp-ci-probe/scrub.sh
       - name: Env scrub, with the bubblewrap package
         run: |
-          sudo apt-get install -y -q bubblewrap > /dev/null
+          sudo apt-get install -y -q bubblewrap socat > /dev/null
+          command -v socat
           bash .github/tmp-ci-probe/scrub.sh
