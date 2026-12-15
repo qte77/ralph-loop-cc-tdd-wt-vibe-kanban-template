@@ -2,11 +2,14 @@
 # The agent job of an unattended run on this template: one subcommand per workflow step.
 # docs/research/agentic-ci-hardening.md, sections 3.2 to 3.6.
 #
-#   agent_job.sh prepare SUBJECT                     clone this checkout's commit to SUBJECT
+#   agent_job.sh prepare SUBJECT                     clone this checkout's commit to SUBJECT and validate it
 #   agent_job.sh prd SUBJECT READ_DIR PROMPT_FILE    claude writes docs/PRD.md          (needs the key)
 #   agent_job.sh plan SUBJECT                        turn the PRD into prd.json
 #   agent_job.sh loop SUBJECT ITERATIONS             run ralph.sh in SUBJECT            (needs the key)
 #   agent_job.sh pack SUBJECT OUT_DIR                write candidate.patch and summary.json
+#
+# One loop per job: after it, prd and loop refuse to run with the same state folder. This guards against a
+# workflow mistake, not against the agent, whose code can write that folder.
 #
 # The scripts run from this checkout, the agent works on SUBJECT, a second one. READ_DIR is all that the PRD
 # call can read; it has no tool to list files, so the list is added to its prompt.
@@ -47,24 +50,42 @@ check_settings() {
     die "RALPH_CI_PRD_COST_LIMIT plus RALPH_CI_LOOP_COST_LIMIT is more than RALPH_RUN_COST_LIMIT"
 }
 
+# The loop runs agent-made code. A later step with the key would load files that this code left behind.
+refuse_after_loop() {
+  [ ! -e "$state/loop_started" ] || die "$step: a loop has run with this state folder; start again in a new job"
+}
+
 prepare() {
+  local rc=0
   refuse_key
   check_settings
   [ ! -e "$subject" ] || die "prepare: $subject exists"
+  rm -f "$state/base"
   git clone -q --no-local "$RUNNER" "$subject"
   git -C "$subject" switch -q -C ralph/ci-run "$(git -C "$RUNNER" rev-parse HEAD)"
   git -C "$subject" remote remove origin
   git -C "$subject" config user.name ralph-ci
   git -C "$subject" config user.email ralph-ci@example.invalid
   git -C "$subject" config commit.gpgsign false
-  git -C "$subject" rev-parse HEAD > "$state/base"
   echo ralph > "$subject/.scaffold" # ignored by git; selects Makefile.ralph for make validate
+
+  # Reason: on a base that fails its own validation no story can pass, and the calls would still cost money
+  # shellcheck source=ralph/scripts/lib/config.sh
+  source "$RUNNER/ralph/scripts/lib/config.sh"
+  timeout "${VALIDATION_TIMEOUT:-$RALPH_VALIDATION_TIMEOUT}" make -C "$subject" validate > "$state/validate.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    tail -n 40 "$state/validate.log" >&2
+    die "prepare: make validate fails on the untouched subject (exit code $rc, 124 is a timeout), see $state/validate.log"
+  fi
+  git -C "$subject" rev-parse HEAD > "$state/base"
 }
 
 # One call, capped at the PRD limit. The script writes the file, so the call needs no tool but Read.
 prd() {
   local read_dir=$1 prompt=$2 output="$state/prd/output.json" text
   local -a args
+  [ -s "$state/base" ] || die "prd: there is no prepared subject"
+  refuse_after_loop
   rm -rf "$state/ready" "$state/prd"
   rm -f "$subject/docs/PRD.md"
   check_settings
@@ -101,6 +122,8 @@ plan() {
   # Reason: the generator merges with an existing prd.json, and the tracked one is from an old sprint
   rm -f "$subject/ralph/docs/prd.json"
   printf '# Ralph Loop Progress\n\n' > "$subject/ralph/docs/progress.txt"
+  # Reason: the generator writes to the project it lies in, so this one script runs from the subject. That is
+  # safe only before the loop: until then nothing but the PRD has been written there.
   python3 "$subject/ralph/scripts/generate_prd_json.py" docs/PRD.md
   jq -e '.stories | length > 0' "$subject/ralph/docs/prd.json" > /dev/null || die "plan: the PRD has no stories"
   : > "$state/ready"
@@ -108,9 +131,11 @@ plan() {
 
 loop() {
   local iterations=$1 rc=0
+  refuse_after_loop
   check_settings
   [ -f "$state/ready" ] || die "loop: there is no plan from a PRD call of this run"
   cd "$subject"
+  : > "$state/loop_started"
   ANTHROPIC_API_KEY="${RALPH_CI_API_KEY:-}" RALPH_RUN_COST_LIMIT="$RALPH_CI_LOOP_COST_LIMIT" \
     RALPH_TMP_DIR="$state/loop" RALPH_LOG_DIR="$state/logs" \
     bash "$RUNNER/ralph/scripts/ralph.sh" "$iterations" || rc=$?
@@ -123,10 +148,12 @@ pack() {
   local out=$1 base stories cost f
   local -a costs=()
   refuse_key
+  # Reason: agent-made code can write this file, and git would take a line such as --output=FILE as an option
   base=$(cat "$state/base")
+  [[ $base =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "pack: the base is not a full commit ID"
   mkdir "$out" || die "pack: $out exists or cannot be made"
   git -C "$subject" -c core.hooksPath=/dev/null -c core.fsmonitor=false diff --binary --full-index --no-renames \
-    --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ "$base" HEAD -- . \
+    --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ --end-of-options "$base" HEAD -- . \
     ':(exclude)docs/PRD.md' ':(exclude)ralph/docs/prd.json' ':(exclude)ralph/docs/progress.txt' > "$out/candidate.patch"
 
   # The stories of this run's plan, or none. Unreadable values become null, which the PR text shows as unknown.
