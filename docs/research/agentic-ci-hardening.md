@@ -186,7 +186,8 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
   - `--tools` picks which tools exist. It takes tool names; its docs row mentions no patterns.
   - `--allowedTools` takes permission rules, such as a Bash pattern, for calls that run without a prompt.
   - `dontAsk` denies every call that would prompt. Without `--allowedTools`, every edit and build command is
-    denied and the loop does nothing.
+    denied and the loop does nothing. Some read-only commands never prompt, so `git status` ran without being
+    on the list.
 - The allow-list carries the weight, not the deny rules. Name exact build and test commands: no
   `Bash(git:*)`, no bare interpreter and no shell. With `Bash(git:*)` allowed, `git -C . push` ran despite the
   deny rule. With an exact list it was denied.
@@ -206,10 +207,11 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
     and the right to create user namespaces. Without them every Bash call failed, so `ralph_ci_check` tries
     `bwrap` first and refuses the run. The consumer workflow installs both packages before the loop. Nothing
     in the runner's kernel or AppArmor settings was changed for this.
-  - **It changes the permission mode.** `claude` warns that the mode is forced to `default`. Calls outside
-    the allow-list were still denied, because `--permission-prompts none` leaves nobody to ask.
+  - **It changes the permission mode.** `claude` warns that the mode is forced to `default`. Seen with
+    `--permission-prompts none`, the same calls were allowed and denied as in `dontAsk` (table below).
   - **It does not cover the loop's own `make validate`,** which `ralph.sh` starts outside the sandbox.
-  - **It does not close the network.** The agent's Bash calls could reach the internet.
+  - **It hides the key and isolates nothing else.** From the agent's Bash calls the internet was reachable, and
+    the project, the home directory and `/tmp` were writable.
   - Per the env-vars docs it leaves `GITHUB_TOKEN` in place, which is one more reason the agent job
     holds no write token.
 - Running validation with `env -u ANTHROPIC_API_KEY` keeps the key out of test output and logs. It is no
@@ -229,12 +231,16 @@ the CLI did with scripted tool calls, not how a model behaves.
 | `git push` chained with `&&` or `;`, or in `$(...)`, broad allow | denied | hosted, Codespace |
 | `git -C . push`, broad allow | **ran** | hosted, Codespace |
 | `git -C . push`, exact allow-list | denied | hosted, Codespace |
+| Off the list: `cat /etc/hostname`, `ls /`, `printenv HOME`, scrub off and on | denied | Codespace |
+| Off the list: `git status`, scrub off and on | allowed | Codespace |
+| Read tool on `/proc/self/environ`, scrub off and on | refused | Codespace |
 | Turn limit and budget reached | exit 1, cost in the JSON | hosted, Codespace |
 | Killed call | exit 124, no output | hosted, Codespace |
 | Env scrub without a working sandbox | every Bash call fails | hosted, Codespace |
 | Env scrub with `bubblewrap` and `socat` | key gone, Bash works, push denied | hosted |
 | Whole loop in CI mode with the scrub: one story passed, with its commits | works | hosted |
 | Key in the agent's Bash, scrub on: own environment and `/proc/*/environ` | not found | hosted |
+| Agent's Bash, scrub on: internet, and writes to the project, home and `/tmp` | **all work** | hosted |
 | Key in the loop's `make validate`: own environment | not found | hosted |
 | Key in the loop's `make validate`: `/proc/*/environ` | **readable** | hosted |
 
@@ -341,11 +347,14 @@ logs expire.
 2. Validation runs without `ANTHROPIC_API_KEY` in its environment.
 3. A switch that skips the `REQUESTS.md` injection.
 4. A run-wide cost limit from JSON results.
+5. The env scrub in CI mode, with a check at the start that its sandbox works.
 
 **Each consumer:**
 
 - The preconditions for PR-triggered workflows in 3.1, before the weekly workflow is turned on.
 - The two-job workflow and the rewritten prompts.
+- A step in the agent job that installs `bubblewrap` and `socat` before the loop. CI mode does not start
+  without them.
 - Dependabot `gitsubmodule` updates.
 - A submodule bump to a commit that has the changes above.
 

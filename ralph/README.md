@@ -748,12 +748,15 @@ the two packages is enough.
   `--disallowedTools` with the deny rules of `.claude/settings.json`.
 - **Key:** `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` is always on, so the agent's Bash
   calls run in Claude Code's sandbox without the key. The run is refused where
-  that sandbox cannot start, because `claude` then fails every Bash call. With
-  the scrub on, `claude` warns that it uses the `default` permission mode. Calls
-  outside the allow-list are still denied.
+  that sandbox cannot start, because `claude` then fails every Bash call. The
+  sandbox hides the key and nothing else: from inside it, the network was open
+  and the project, the home directory and `/tmp` were writable. `claude` also
+  warns that the scrub forces the `default` permission mode; the probes saw the
+  same calls allowed and denied as without it.
 - **Allow-list:** name exact build and test commands. Do not allow
   `Bash(git:*)`, a bare interpreter (`Bash(python:*)`) or a shell: with
-  `Bash(git:*)` allowed, `git -C . push` runs despite the deny rule.
+  `Bash(git:*)` allowed, `git -C . push` runs despite the deny rule. `claude` also
+  runs some read-only commands that are not on the list, such as `git status`.
 - **Run cost:** `ralph.sh` adds up the cost that each call reports and starts no
   new call at the limit. A call that is already running is not stopped, so a run
   can cost up to the run limit plus one call's limit, and slightly more where a
