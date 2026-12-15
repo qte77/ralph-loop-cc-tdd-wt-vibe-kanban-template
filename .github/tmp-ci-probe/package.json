@@ -1,8 +1,0 @@
-{
-  "name": "claude-code-cli-pin",
-  "private": true,
-  "description": "The Claude Code CLI version the PR gate installs; Dependabot bumps it",
-  "dependencies": {
-    "@anthropic-ai/claude-code": "2.1.347"
-  }
-}
