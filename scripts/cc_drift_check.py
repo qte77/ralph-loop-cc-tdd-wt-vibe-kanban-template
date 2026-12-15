@@ -2,8 +2,8 @@
 """Report Claude Code changelog lines that mention items this template uses.
 
 Inputs: the CC CHANGELOG.md, docs/cc-surface-inventory.md and a baseline version.
-For every version newer than the baseline, lines naming an inventoried item are
-reported. Standard library only.
+For every version newer than the baseline, lines that name an inventoried item and
+signal a breaking change (see is_breaking) are reported. Standard library only.
 
 Exit codes: 0 = nothing matched, 1 = matches found (report written to --out-dir),
 2 = error (unreadable or empty input, parse failure, bad baseline).
