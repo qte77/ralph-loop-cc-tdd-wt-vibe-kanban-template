@@ -1,0 +1,36 @@
+# Temporary: removed again before review. Runs the Claude Code flag probes on a
+# hosted runner with a dummy key against a fake API on localhost.
+name: Temporary CI-mode probe
+
+on:
+  push:
+    branches: [feat/ci-mode]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/claude-code"
+          cp .github/tmp-ci-probe/package.json .github/tmp-ci-probe/package-lock.json "$RUNNER_TEMP/claude-code/"
+          npm ci --ignore-scripts --prefix "$RUNNER_TEMP/claude-code"
+          node "$RUNNER_TEMP/claude-code/node_modules/@anthropic-ai/claude-code/install.cjs"
+          echo "$RUNNER_TEMP/claude-code/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Version
+        run: claude --version
+      - name: Flag cases (round 3)
+        run: bash .github/tmp-ci-probe/run3.sh
+      - name: Env scrub, runner as it is
+        run: bash .github/tmp-ci-probe/scrub.sh
+      - name: Env scrub, with the bubblewrap package
+        run: |
+          sudo apt-get install -y -q bubblewrap > /dev/null
+          bash .github/tmp-ci-probe/scrub.sh
