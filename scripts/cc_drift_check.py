@@ -161,7 +161,7 @@ def check(changelog: str, inventory: str, baseline: str) -> list[tuple[str, list
 
 
 def render_body(version: str, lines: list[str]) -> str:
-    """Issue body: lines in a code fence longer than any backtick run, @ neutralised, size capped."""
+    """Issue body: lines in a code fence longer than any backtick run, @ neutralised, size cap."""
     safe = [ln.replace("@", "@" + ZWSP)[:MAX_LINE_CHARS] for ln in lines[:MAX_LINES]]
     left_out = len(lines) - len(safe)
     note = f"\n{left_out} more matching line(s) left out; see the changelog.\n" if left_out else ""
@@ -190,7 +190,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if not hits:
         newest = latest_version(changelog)
-        print(f"No inventoried item mentioned after {args.baseline} (newest version read: {newest}).")
+        print(
+            f"No inventoried item mentioned after {args.baseline} (newest version read: {newest})."
+        )
         return 0
     try:
         out = Path(args.out_dir)
