@@ -11,7 +11,7 @@ setup() {
   unset "${!RALPH_@}" "${!COMPOUND_@}" VIBE_URL ANTHROPIC_API_KEY CLAUDE_CODE_SUBPROCESS_ENV_SCRUB
 
   # The consumer's pinned template as on a runner: shallow, detached, and its branch is not the pinned commit
-  mkdir "$T/template"; cp -r "$ROOT"/{ralph,Makefile,Makefile.ralph,.gitignore} "$T/template/"
+  mkdir "$T/template"; cp -r "$ROOT"/{ralph,src,tests,Makefile,Makefile.ralph,.gitignore} "$T/template/"
   mkdir "$T/template/docs"; echo guide > "$T/template/docs/guide.md"
   git -C "$T/template" init -q -b main; git -C "$T/template" add -A
   git -C "$T/template" commit -qm one; git -C "$T/template" commit -qm two --allow-empty

@@ -777,7 +777,8 @@ the two packages is enough.
   `$RALPH_TMP_DIR/run_cost.json`, which the agent can also write to; its
   `stop_reason` is `null` unless cost ended the run. Reaching the limit is exit
   code 0.
-- **Left out:** `ralph/REQUESTS.md` and compound write-back.
+- **Left out:** `ralph/REQUESTS.md`, compound write-back, and the README and
+  example that the loop otherwise writes under `src/` after each story.
 - **Refused:** `parallel_ralph.sh` (so `make ralph_run` too) and the Makefile
   targets that run a slash skill, because `--bare` loads no skills. Call
   `ralph.sh` directly.
