@@ -395,8 +395,8 @@ out of its own environment and read the cost from the output stream. Those two c
   - CI needs no human-readable stream, which is what blocked this in #90.
 - **Two fixed parts of the run limit** (`ralph/scripts/ci/agent_job.sh`). The PRD call and the loop are separate
   steps, and each has its own limit: `RALPH_CI_PRD_COST_LIMIT` and `RALPH_CI_LOOP_COST_LIMIT`.
-  - No step starts unless both are positive and add up to no more than `RALPH_RUN_COST_LIMIT`. What the PRD call
-    leaves over is not passed on.
+  - `prepare`, `prd` and `loop` refuse to start unless both are positive and add up to no more than
+    `RALPH_RUN_COST_LIMIT`. What the PRD call leaves over is not passed on.
   - Every `claude` call falls under one of the two. The plan step between them makes no `claude` call.
   - If the PRD call fails, gives no text or reports no readable cost, the loop does not start.
   - Worst case for the whole run: the PRD limit plus that one call's overshoot, plus the loop limit, one per-call

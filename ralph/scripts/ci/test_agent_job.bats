@@ -10,13 +10,14 @@ setup() {
   T="$BATS_TEST_TMPDIR" ROOT="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
   unset "${!RALPH_@}" "${!COMPOUND_@}" VIBE_URL ANTHROPIC_API_KEY CLAUDE_CODE_SUBPROCESS_ENV_SCRUB
 
-  # The consumer's pinned template, as a shallow clone like a submodule on a runner
+  # The consumer's pinned template as on a runner: shallow, detached, and its branch is not the pinned commit
   mkdir "$T/template"; cp -r "$ROOT"/{ralph,Makefile,Makefile.ralph,.gitignore} "$T/template/"
   mkdir "$T/template/docs"; echo guide > "$T/template/docs/guide.md"
   git -C "$T/template" init -q -b main; git -C "$T/template" add -A
   git -C "$T/template" commit -qm one; git -C "$T/template" commit -qm two --allow-empty
   git clone -q --depth 1 "file://$T/template" "$T/runner"
   BASE=$(git -C "$T/runner" rev-parse HEAD)
+  git -C "$T/runner" commit -qm "not pinned" --allow-empty; git -C "$T/runner" checkout -q --detach "$BASE"
   JOB="$T/runner/ralph/scripts/ci/agent_job.sh" SUBJECT="$T/work/subject" OUT="$T/artifact"
   mkdir -p "$T/work/feeds" "$T/bin"; echo news > "$T/work/feeds/digest.md"; echo "Write a PRD." > "$T/prompt.md"
 
@@ -53,11 +54,12 @@ Story Breakdown (1 stories total):
 PRD
 }
 
+# Every stub logs the key under both names that the scripts use for it.
 # claude: the PRD call prints PRD_FILE, a story call commits like an agent following story.prompt.md
 stubs() {
   cat > "$T/bin/claude" <<'STUB'
 #!/usr/bin/env bash
-echo "claude key=${ANTHROPIC_API_KEY-unset}" >> "$KEYS"
+echo "claude key=${RALPH_CI_API_KEY-}${ANTHROPIC_API_KEY-unset}" >> "$KEYS"
 unset ANTHROPIC_API_KEY # as the env scrub does for the agent's commands
 printf '%s|' "$PWD" "$CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" "$@" >> "$CALLS"; echo >> "$CALLS"
 if [[ " $* " == *" --tools Read "* ]]; then
@@ -76,7 +78,7 @@ STUB
   local t
   for t in bwrap socat bats shellcheck; do printf '#!/bin/sh\nexit 0\n' > "$T/bin/$t"; done
   for t in git jq make python3; do
-    printf '#!/bin/sh\necho "%s key=${ANTHROPIC_API_KEY-unset}" >> "$KEYS"\nexec %s "$@"\n' "$t" "$(command -v "$t")" > "$T/bin/$t"
+    printf '#!/bin/sh\necho "%s key=${RALPH_CI_API_KEY-}${ANTHROPIC_API_KEY-unset}" >> "$KEYS"\nexec %s "$@"\n' "$t" "$(command -v "$t")" > "$T/bin/$t"
   done
   chmod +x "$T"/bin/*
 }
