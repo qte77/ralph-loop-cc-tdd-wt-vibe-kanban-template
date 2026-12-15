@@ -752,16 +752,25 @@ the two packages is enough.
   sandbox hides the key and nothing else: from inside it, the network was open
   and the project, the home directory and `/tmp` were writable. `claude` also
   warns that the scrub forces the `default` permission mode; the probes saw the
-  same calls allowed and denied as without it.
-- **Allow-list:** name exact build and test commands. Do not allow
+  same calls allowed and denied as without it. Only the `claude` calls get the
+  key in their environment; `git`, its hooks, `make` and `jq` start without it.
+- **Allow-list:** name exact build and test commands, and keep prefix rules
+  narrow. `Bash(make validate)` above is exact. `Bash(git add:*)` and
+  `Bash(git commit:*)` are prefix rules: they allow any arguments after the
+  prefix. A deny rule matches by prefix too, so `git commit -m x --amend` should
+  pass the rule against `git commit --amend` (inferred, not tested). Do not allow
   `Bash(git:*)`, a bare interpreter (`Bash(python:*)`) or a shell: with
   `Bash(git:*)` allowed, `git -C . push` runs despite the deny rule. `claude` also
-  runs some read-only commands that are not on the list, such as `git status`.
+  runs some read-only commands that are not on the list, such as `git status`
+  (seen without the scrub).
 - **Run cost:** `ralph.sh` adds up the cost that each call reports and starts no
   new call at the limit. A call that is already running is not stopped, so a run
   can cost up to the run limit plus one call's limit, and slightly more where a
   call overshoots its own. A call with no readable cost counts as its full limit
-  and ends the run. The result is in `$RALPH_TMP_DIR/run_cost.json`; its
+  and ends the run. The limit guards against runaway cost, not against hostile
+  code: validation runs agent-written code as the same user, outside the sandbox.
+  The hard bound is the spend limit of the key. The result is in
+  `$RALPH_TMP_DIR/run_cost.json`, which the agent can also write to; its
   `stop_reason` is `null` unless cost ended the run. Reaching the limit is exit
   code 0.
 - **Left out:** `ralph/REQUESTS.md` and compound write-back.
@@ -772,7 +781,7 @@ the two packages is enough.
 
 The flags and the scrub are hygiene, not a boundary. `ralph.sh` runs
 `make validate` outside the sandbox, so code that the agent wrote can read the key
-there, and the network is open. The CI job has to be the boundary: no write token,
+there from the environment of other processes, and the network is open. The CI job has to be the boundary: no write token,
 no other secret, and a key with its own spend limit.
 
 ## Known Failure Modes

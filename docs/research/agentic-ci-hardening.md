@@ -187,10 +187,13 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
   - `--allowedTools` takes permission rules, such as a Bash pattern, for calls that run without a prompt.
   - `dontAsk` denies every call that would prompt. Without `--allowedTools`, every edit and build command is
     denied and the loop does nothing. Some read-only commands never prompt, so `git status` ran without being
-    on the list.
-- The allow-list carries the weight, not the deny rules. Name exact build and test commands: no
-  `Bash(git:*)`, no bare interpreter and no shell. With `Bash(git:*)` allowed, `git -C . push` ran despite the
-  deny rule. With an exact list it was denied.
+    on the list (seen with the scrub off).
+- The allow-list carries the weight, not the deny rules. Name exact build and test commands, and keep prefix
+  rules narrow: no `Bash(git:*)`, no bare interpreter and no shell. With `Bash(git:*)` allowed,
+  `git -C . push` ran despite the deny rule. With only `Bash(git add:*)` and `Bash(git commit:*)` it was denied.
+  - Those two are prefix rules, not exact ones. They allow any arguments after the prefix.
+  - Deny rules match by prefix too, so `git commit -m x --amend` should pass the rule against
+    `git commit --amend` (inferred, not probed). It rewrites a local commit and pushes nothing.
 - What the flags do (vendor docs and `claude --help`, read 2026-12-14 and 2026-12-15):
   - `--bare` skips auto-discovery of hooks, skills, MCP servers and `CLAUDE.md`.
   - `--restricted` ignores the user, project and local settings files. Managed settings and `--settings`
@@ -214,8 +217,12 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
     the project, the home directory and `/tmp` were writable.
   - Per the env-vars docs it leaves `GITHUB_TOKEN` in place, which is one more reason the agent job
     holds no write token.
-- Running validation with `env -u ANTHROPIC_API_KEY` keeps the key out of test output and logs. It is no
-  boundary either: a process running as the same user can still read the parent's environment.
+  - **What is known about it comes from one CLI version.** A consumer pins the CLI, and a bump of that pin
+    repeats the scrub probes below.
+- In CI mode the loop takes the key out of its own environment at the start and passes it only to the `claude`
+  calls, so `git`, its hooks, `make` and `jq` start without it. Outside CI mode only validation runs without it.
+  This keeps the key out of test output and logs. It is no boundary: a process running as the same user can
+  still read it from the start environment of `ralph.sh` or from `claude` through `/proc`.
 
 **Probe results.** CLI 2.1.347 with a dummy key against a fake API on localhost, 2026-12-15. The runs show what
 the CLI did with scripted tool calls, not how a model behaves.
@@ -230,22 +237,26 @@ the CLI did with scripted tool calls, not how a model behaves.
 | The five deny rules against broad `Bash(git:*)` and `Bash(gh:*)` | all denied | hosted, Codespace |
 | `git push` chained with `&&` or `;`, or in `$(...)`, broad allow | denied | hosted, Codespace |
 | `git -C . push`, broad allow | **ran** | hosted, Codespace |
-| `git -C . push`, exact allow-list | denied | hosted, Codespace |
+| `git -C . push`, only `git add:*` and `git commit:*` allowed | denied | hosted, Codespace |
 | Off the list: `cat /etc/hostname`, `ls /`, `printenv HOME`, scrub off and on | denied | Codespace |
-| Off the list: `git status`, scrub off and on | allowed | Codespace |
+| Off the list: `git status`, scrub off | runs | Codespace |
+| Off the list: `git status`, scrub on | not denied, but did not run: no user namespaces there | Codespace |
 | Read tool on `/proc/self/environ`, scrub off and on | refused | Codespace |
 | Turn limit and budget reached | exit 1, cost in the JSON | hosted, Codespace |
 | Killed call | exit 124, no output | hosted, Codespace |
 | Env scrub without a working sandbox | every Bash call fails | hosted, Codespace |
 | Env scrub with `bubblewrap` and `socat` | key gone, Bash works, push denied | hosted |
 | Whole loop in CI mode with the scrub: one story passed, with its commits | works | hosted |
+| Run cost limit ends the loop | stopped at 0.36 of 0.3 USD | Codespace, before the scrub was added |
 | Key in the agent's Bash, scrub on: own environment and `/proc/*/environ` | not found | hosted |
 | Agent's Bash, scrub on: internet, and writes to the project, home and `/tmp` | **all work** | hosted |
 | Key in the loop's `make validate`: own environment | not found | hosted |
 | Key in the loop's `make validate`: `/proc/*/environ` | **readable** | hosted |
 
 The hosted runs are 49550094606, 49550354526 and 49551131259 in this repository, on `ubuntu-latest`. Their
-logs expire.
+logs expire. The last one is the whole loop. It ended on its iteration count, at 0.90 of 2.5 USD, so the run
+cost limit has stopped a run only locally and in the bats tests. The probes ran before the loop kept the key
+out of its own environment and read the cost from the output stream. Those two changes have bats tests only.
 
 ### 3.4 Inputs from the repo or public sources only
 
@@ -317,8 +328,14 @@ logs expire.
   - Worst case: the run limit, plus one per-call limit, plus that call's overshoot. A running call is not
     stopped.
   - A call that was killed leaves no result. The loop then counts the per-call limit as spent and stops.
+  - The cost comes from the call's output stream. The log of the call is in a directory that the agent can
+    write to, so the loop never reads it back.
+  - The limit guards against runaway cost, not against hostile code. Validation runs agent-written code as the
+    same user, outside the sandbox, and such code can interfere with the loop itself. The worst case above holds
+    only without it.
   - Reaching the limit exits 0, because the stories done so far are valid output. The spend and the stop
-    reason are in `run_cost.json`, which the consumer's JSON summary has to report.
+    reason are in `run_cost.json`, which the consumer's JSON summary has to report. The agent can write to that
+    file too, so the reported cost is a claim, not a measurement.
   - CI needs no human-readable stream, which is what blocked this in #90.
 - Start with fewer iterations than today's 25, and raise them only after reviewed runs.
 - **Schedule.** A required reviewer turns a weekly schedule into a weekly approval.
@@ -348,6 +365,7 @@ logs expire.
 3. A switch that skips the `REQUESTS.md` injection.
 4. A run-wide cost limit from JSON results.
 5. The env scrub in CI mode, with a check at the start that its sandbox works.
+6. In CI mode only the `claude` calls get the key in their environment.
 
 **Each consumer:**
 
@@ -357,6 +375,7 @@ logs expire.
   without them.
 - Dependabot `gitsubmodule` updates.
 - A submodule bump to a commit that has the changes above.
+- A pinned CLI version. A bump repeats the scrub probes (3.3).
 
 **Owner actions** (outside the repos):
 
@@ -372,7 +391,13 @@ logs expire.
 
 - **Code the agent writes can read the key and send it anywhere.**
   - The env scrub (3.3) closes the direct way, through the agent's Bash calls. The loop's `make validate` stays
-    open: it runs agent-written tests as the same user, outside the sandbox.
+    open: it runs agent-written tests as the same user, outside the sandbox. From there the key is readable
+    through `/proc`.
+  - **Git hooks are a second route.** Validation can write `.git/hooks`, and the loop's own `git commit` then
+    runs that hook outside the sandbox. The hook no longer gets the key in its environment, but `/proc` is open
+    to it too.
+  - **Not done, and not tested:** running validation under `bwrap` with its own PID namespace, which should hide
+    the other processes from it. It would not close the hook route.
   - Hosted runners have open egress.
   - The spend limit and the dedicated workspace bound the damage. Rotate the key after any run that
     looks wrong.
