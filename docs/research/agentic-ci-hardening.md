@@ -1,7 +1,9 @@
 # Agentic CI for Ralph consumers: hardened design
 
 **Status:** design of 2026-12-14, reviewed and revised 2026-12-15. The template part (section 4) was built on
-2026-12-15 and this document describes it as built. The consumer part is not built yet.
+2026-12-15 and this document describes it as built. The consumer part is not built yet. The shape of the
+output (3.1, "What the loop works on") was changed on 2026-12-15, before any consumer code, for the first runs
+only.
 **Scope:** the weekly workflow in `qte77/learnings-ralphy` and `qte77/research-ralphy` (both public), and
 the Ralph loop changes it needs. Owner decisions so far: keep the job in CI but harden it; agentic CI is
 allowed when each job has a tier 3 review and the controls below.
@@ -63,6 +65,20 @@ This follows the two-job shape of paperverse's `sync-real-feed.yml` (estate row 
 App token only as an opt-in and otherwise falls back to `github.token`. This design uses `GITHUB_TOKEN` on
 purpose (see "Token and run approval" below).
 
+**What the loop works on.** The loop's target is this template, which the consumers hold as the `ralph`
+submodule. A run inside the submodule leaves one change in the consumer: a gitlink. The PR job has to reject
+that, so the first version of this design could never open a PR. Instead:
+
+- **Runner:** the `ralph` submodule at its pinned commit. The workflow starts `ralph.sh` from there.
+- **Subject:** a second checkout of the template at the same commit. The loop runs in it and changes only it.
+  `ralph.sh` supports this: it loads its libraries from its own directory and works on the current one.
+- **Output:** one patch file in the consumer, `upstream/<run id>.patch`. It is inert there: no workflow of the
+  consumer runs it.
+- **For the first runs only.** This is neither the copy nor the fork of issue 32 in this repository, and does not
+  settle that issue. It can be undone by changing the consumer's workflow.
+- The cost: this template's CI does not run on a candidate until someone applies the patch here, and a patch
+  goes stale when the template moves.
+
 **Agent job**:
 
 - `permissions: contents: read`, and `persist-credentials: false` on every checkout.
@@ -78,40 +94,70 @@ purpose (see "Token and run approval" below).
     write caches in the default branch's scope.
   - No `actions/cache` step and no `cache:` input on setup actions either, as hygiene.
 - The only secret is the API key, held in a protected environment (3.6).
-- Output: a binary `git diff` against the base commit, plus a JSON summary of the stories run, cost and
-  exit status. Both go up as an artifact with a short `retention-days`. The job pushes nothing.
+- Output: a `git diff` of the subject against its base commit, without the loop's own state files, plus a JSON
+  summary of the stories run, cost and exit status. Both go up as an artifact with a short `retention-days`.
+  The job pushes nothing.
+- Validation needs a scaffold: in a plain checkout of this template `make validate` fails.
+  - The consumer holds a small make file with `validate` and `validate_quick`. The job copies it into the subject
+    as `Makefile.<name>` and names it in `.scaffold`, which is how the template's `Makefile` finds a scaffold. So
+    the two coexist.
+  - Both files are listed in the subject's `.git/info/exclude`, so they stay out of the patch. If the agent adds
+    one anyway, the PR job rejects it by name.
+  - The agent can edit that copy and the tests. A green validation is therefore a claim, not proof, and the PR
+    text says so.
 
 **PR job** (`needs: agent`):
 
-- Runs only `git`, `jq` and `gh`. It runs nothing from the repo or the artifact: no `make`, no
-  pre-commit, no Python.
+- Nothing from the artifact or from the patched checkout runs: no `make`, no pre-commit, no Python.
+- Two scripts of this template do the work, `ralph/scripts/ci/check_candidate.sh` and
+  `ralph/scripts/ci/build_pr_body.sh`. They use `bash`, `git`, `jq` and standard command-line tools, and no
+  network.
+  - They come from this template at the commit that the consumer's own tree records for the submodule at
+    `github.sha`. The repository URL is fixed in the workflow.
+  - They sit in their own checkout, never the one that gets the patch.
+  - Nothing from the artifact chooses a path, a ref or a script name.
+- The check step and the PR-text step get no token. Only the later step that makes the commit and the PR does.
 - `permissions: contents: write` and `pull-requests: write`, `cache-mode: none`, and no environment, so it
   never sees the API key.
-- Checks out the base commit with `persist-credentials: false` and downloads the artifact into
-  `RUNNER_TEMP`, never into the checkout. The base SHA is the workflow's own `github.sha`, never a value
-  from the artifact.
+- Checks out the subject again, clean, at that same commit with `persist-credentials: false`, and downloads the
+  artifact into `RUNNER_TEMP`, never into a checkout.
 - Before reading the artifact, checks that it holds exactly the expected names, that each is a regular file,
   and that each is under a size limit.
 - Applies the patch with `git apply --index`, then judges git's own parse of the result, never the patch
   text: `git diff --cached --raw -z --no-renames <base SHA>`. It stops unless every entry passes:
   - the path is on the allow-list and hits no reject rule (3.5). Deletions count, and with
     `--no-renames` a rename shows as a deletion plus an addition, so both paths are checked;
-  - the old and the new mode are each `100644`, or `000000` for the missing side of an addition or a
-    deletion. That rejects symlinks, submodules, executable files and mode changes.
-- Commits through the GraphQL `createCommitOnBranch` mutation, as S4o does, with the file contents taken from
-  the index that was just checked.
+  - the old and the new mode are the same, `100644` or `100755`, or one side is missing. A new file has to be
+    `100644`. That rejects symlinks, submodules, new executable files and mode changes.
+- Rejects what a reviewer could not see in the patch: binary changes, text that is not valid UTF-8, and added
+  lines with control, format, zero-width or bidirectional characters other than a tab. The message names the
+  file, the line and the character.
+- Writes a fresh patch from its own index. No byte of the agent's patch file is committed as received.
+- Commits exactly one file, that patch, through the GraphQL `createCommitOnBranch` mutation, as S4o does.
   - GitHub's docs say such commits are "automatically signed by GitHub if supported". Whether that covers
     this token is not stated, so it stays a test. A `git push` from the job would be unsigned.
   - The mutation's input has a path and contents per file, and no mode field (`FileAddition` in GitHub's
-    GraphQL schema, queried 2026-12-15). That is one more reason to reject anything but `100644`.
+    GraphQL schema, queried 2026-12-15). The patch file needs no other mode than `100644`.
 - The branch name is built from the run ID only.
 - Agent text (the learnings diff and the JSON summary) is untrusted in the PR body too: cap its length, put it
   in a code fence longer than any backtick run in it, and neutralise closing keywords and @mentions.
 - Agent text reaches shell steps only through files and `env:`, never through `${{ }}`.
-- The PR body says the PR is agent-generated and needs a tier 3 review. No auto-merge.
+- The PR body says the PR is agent-generated and needs a tier 3 review. No auto-merge. It also has, in this order:
+  - the base commit, the run, and the cost and story results, labelled as claims;
+  - the diff of text that later prompts include (3.5);
+  - the changed files that belong to the CI guards: the flags, the limits, the checks, their tests and this
+    design. A fixed list and a search for guard names pick them. A guard can still be weakened from a file
+    that neither finds, and the PR text says so;
+  - the other files and the stories;
+  - the steps to apply the patch.
 
-**PR-triggered workflows: preconditions.** A PR workflow can run agent-written code: `src/` and `tests/` through
-a test run, and more through tool config (3.5). These hold in every consumer before the weekly workflow is
+**Applying a patch.** After the tier 3 review, the owner applies it in a clone of this template with
+`git apply --3way --index`, on a new branch at the base commit. Pushing that branch runs agent-written tests in
+this template's CI, so the review comes first.
+
+**PR-triggered workflows: preconditions.** With the patch file as output, a consumer PR adds no code that its
+workflows run. The conditions stay as a second line, because a PR workflow that runs code from the PR would
+otherwise have something to reach. These hold in every consumer before the weekly workflow is
 turned on, whichever token opens the PR:
 
 - Every workflow that a pull request triggers has no secrets, and `cache-mode: read` or `none`.
@@ -276,14 +322,14 @@ out of its own environment and read the cost from the output stream. Those two c
 
 - **`REQUESTS.md`.** CI does not inject it: `RALPH_REQUESTS_ENABLED=false` skips it, and CI mode always does. The
   PR job rejects any change to the file.
-- **`LEARNINGS.md`.** CI keeps it, because the loop is meant to update it.
-  - The PR body puts its diff first, labelled as text that every later prompt will include. The
+- **`LEARNINGS.md` and `ralph/docs/templates/`.** CI keeps both, because the loop is meant to update them.
+  - The PR body puts their diffs first, labelled as text that later prompts will include. The
     reviewer then reads it as prompt text, not as notes.
   - Within one run, iteration N's learnings reach iteration N+1. The job boundary limits what that
     can do.
-- **PR job allow-list.**
-  - Allowed by default: `src/`, `tests/`, `docs/` (without `docs/plans/`), and the learnings file.
-  - Each consumer can narrow this list.
+- **PR job allow-list,** judged on the paths in the subject.
+  - Allowed: `ralph/scripts/`, `ralph/docs/templates/`, `docs/` (without `docs/plans/`), and
+    `ralph/LEARNINGS.md`.
   - Always rejected, and a reject beats an allow:
     - By name, at any depth: a path is rejected if any of its components matches, without regard to case.
       - Any component that starts with a dot. That covers agent settings (`.claude`, `.mcp.json`), git and
@@ -293,14 +339,13 @@ out of its own environment and read the cost from the output stream. Those two c
       - Agent instructions: `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`. A nested one, such as
         `docs/CLAUDE.md`, would instruct later dev sessions.
       - Build: `Makefile*`, `package.json`, `package-lock.json`, `pyproject.toml`, `uv.lock` and
-        `requirements*.txt`. Each consumer adds the manifests and lockfiles of any other tool it uses.
-      - Each consumer also lists the config files without a leading dot that its PR tools load from
-        subdirectories.
-    - By path: `config/`, the `ralph` submodule and `ralph/REQUESTS.md`.
+        `requirements*.txt`.
+    - By path: `ralph/scripts/ci/`, so a run cannot change the checks that judge the next one, and
+      `docs/plans/`.
+    - Everything that is not on the list, such as `ralph/REQUESTS.md`, `src/` and `tests/`.
   - Not rejected: `conftest.py` and any other file a test run loads by itself. A TDD loop has to write
-    tests, so this is accepted: those files run when someone, or a PR workflow, runs the tests. In a PR
-    workflow the preconditions in 3.1 bound what they can reach. Do not run them locally before the tier 3
-    review is recorded.
+    tests, so this is accepted: those files run when someone, or this template's CI, runs the tests. Do not run
+    them locally before the tier 3 review is recorded.
 
 ### 3.6 Key, spend and cost
 
@@ -366,6 +411,8 @@ out of its own environment and read the cost from the output stream. Those two c
 4. A run-wide cost limit from JSON results.
 5. The env scrub in CI mode, with a check at the start that its sandbox works.
 6. In CI mode only the `claude` calls get the key in their environment.
+7. The two scripts of the PR job in `ralph/scripts/ci/`. Their tests use hand-made patches, also for the apply
+   steps of the PR text. They have not run on a hosted runner.
 
 **Each consumer:**
 

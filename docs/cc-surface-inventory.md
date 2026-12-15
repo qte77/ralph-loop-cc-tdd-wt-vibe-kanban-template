@@ -31,7 +31,7 @@ were added, and the shifted line numbers refreshed, on 2026-12-15.
 | flag | `--permission-prompts` | `ralph/scripts/lib/common.sh:104`; also matched as text by `ralph/scripts/watch.sh:41` and `ralph/scripts/lib/stop_ralph_processes.sh:30` |
 | flag | `--max-budget-usd` | `ralph/scripts/lib/common.sh:247` |
 | flag | `--session-id` | `ralph/scripts/ralph.sh:410` |
-| flag | `--resume` | `ralph/README.md:389` (docs only; `ralph/scripts/ralph.sh:229` comment) |
+| flag | `--resume` | `ralph/README.md:392` (docs only; `ralph/scripts/ralph.sh:229` comment) |
 | flag | `--tools` | `ralph/scripts/lib/compound.sh:436`; `ralph/scripts/lib/common.sh:132` (CI mode) |
 | flag | `--strict-mcp-config` | `ralph/scripts/lib/compound.sh:436` |
 | flag | `--append-system-prompt` | `ralph/scripts/ralph.sh:301` |
@@ -67,7 +67,7 @@ variable. `--output-file` is not a `claude` flag in this repo.
    `docs/research/engine-model-ui-adapter-contracts.md` now show
    `["-p", "--permission-mode", "auto", "--permission-prompts", "none"]`, the non-bypass mode
    `ralph/README.md` describes. No text in the repo is about a sandboxed container, devcontainer or VM,
-   so the bypass flag stays only as history: the "previous default" note at `ralph/README.md:653`, the
+   so the bypass flag stays only as history: the "previous default" note at `ralph/README.md:656`, the
    `RALPH_PERMISSION_MODE=bypassPermissions` override, and `ralph/docs/prd.json:40` (a story
    description).
 2. **`CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000` instead of `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50`.**
