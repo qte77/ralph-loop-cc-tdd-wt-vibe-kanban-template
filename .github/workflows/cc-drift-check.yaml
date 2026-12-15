@@ -45,7 +45,7 @@ jobs:
 
       - name: Fetch CC CHANGELOG.md
         run: |
-          curl -sSfL --proto '=https' --max-time 60 --max-filesize 5000000 "$CC_CHANGELOG_URL" -o "$RUNNER_TEMP/CC-CHANGELOG.md"
+          curl -sSfL --proto '=https' --retry 3 --max-time 60 --max-filesize 5000000 "$CC_CHANGELOG_URL" -o "$RUNNER_TEMP/CC-CHANGELOG.md"
           echo "Downloaded $(wc -l < "$RUNNER_TEMP/CC-CHANGELOG.md") lines"
 
       - name: Compare changelog with the inventory
