@@ -16,6 +16,9 @@ load test_helper/fail
 setup() {
     BATS_TEST_TMP_DIR="$(mktemp -d)"
     export BATS_TEST_TMP_DIR
+    unset RALPH_CI_MODE RALPH_REQUESTS_ENABLED
+    # shellcheck source=ralph/scripts/lib/common.sh
+    source ralph/scripts/lib/common.sh  # ralph_ci_mode
 }
 
 teardown() {
@@ -104,4 +107,42 @@ teardown() {
     order=$(echo "$output" | grep -oE '^## (Agent|Compound) Learnings')
     expected=$'## Agent Learnings\n## Compound Learnings'
     [ "$order" = "$expected" ]
+}
+
+# Prompt sections rendered with only a learnings and a requests file present
+render_with_requests() {
+    local func_src
+    func_src=$(sed -n '/^inject_shared_prompt_sections() {/,/^}/p' ralph/scripts/ralph.sh)
+    [ -n "$func_src" ] || fail "could not extract inject_shared_prompt_sections from ralph.sh"
+    echo "learning-marker" > "$BATS_TEST_TMP_DIR/LEARNINGS.md"
+    echo "request-marker" > "$BATS_TEST_TMP_DIR/REQUESTS.md"
+    (
+        export RALPH_LEARNINGS_FILE="$BATS_TEST_TMP_DIR/LEARNINGS.md"
+        export RALPH_REQUESTS_FILE="$BATS_TEST_TMP_DIR/REQUESTS.md"
+        eval "$func_src"
+        inject_shared_prompt_sections
+    )
+}
+
+@test "REQUESTS.md is injected by default and with RALPH_REQUESTS_ENABLED=true" {
+    output=$(render_with_requests)
+    [[ "$output" == *"request-marker"* ]] || fail "not injected by default"
+    output=$(RALPH_REQUESTS_ENABLED=true render_with_requests)
+    [[ "$output" == *"request-marker"* ]] || fail "not injected with true"
+}
+
+@test "any other RALPH_REQUESTS_ENABLED value skips REQUESTS.md and keeps the learnings" {
+    local value
+    for value in false no 0 True; do
+        output=$(RALPH_REQUESTS_ENABLED="$value" render_with_requests)
+        [[ "$output" != *"request-marker"* ]] || fail "injected with '$value'"
+        [[ "$output" != *"Human Requests"* ]] || fail "heading left with '$value'"
+        [[ "$output" == *"learning-marker"* ]] || fail "learnings lost with '$value'"
+    done
+}
+
+@test "CI mode never injects REQUESTS.md" {
+    output=$(RALPH_CI_MODE=true RALPH_REQUESTS_ENABLED=true render_with_requests)
+    [[ "$output" != *"request-marker"* ]] || fail "injected in CI mode"
+    [[ "$output" == *"learning-marker"* ]] || fail "learnings lost in CI mode"
 }

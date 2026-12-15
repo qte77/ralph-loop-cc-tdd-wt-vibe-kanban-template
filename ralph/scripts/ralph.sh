@@ -325,8 +325,9 @@ inject_shared_prompt_sections() {
         cat "$COMPOUND_CONTEXT_FILE"
     fi
 
-    # Inject human requests
-    if [[ -f "$RALPH_REQUESTS_FILE" ]]; then
+    # Inject human requests (never in CI mode: nobody edits the file during
+    # the run, so whatever it holds came with the checkout)
+    if [[ -f "$RALPH_REQUESTS_FILE" && "${RALPH_REQUESTS_ENABLED:-true}" == "true" ]] && ! ralph_ci_mode; then
         echo ""
         echo "## Human Requests"
         echo ""
