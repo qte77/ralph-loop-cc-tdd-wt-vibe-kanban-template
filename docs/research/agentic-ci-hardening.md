@@ -392,6 +392,11 @@ out of its own environment and read the cost from the output stream. Those two c
     reason are in `run_cost.json`, which the consumer's JSON summary has to report. The agent can write to that
     file too, so the reported cost is a claim, not a measurement.
   - CI needs no human-readable stream, which is what blocked this in #90.
+  - A reported cost of 0 counts as readable, so a model without a price would escape the limit. Five probes of CLI
+    2.1.347 against a fake API, with known and unknown model names, did not show a cost of 0 with tokens used. The
+    first real run still has to be compared with the Console (section 4).
+  - After a stop at the per-call budget (`error_max_budget_usd`) the result's `usage` shows 0 tokens, while
+    `modelUsage` has them. Seen in the same probes.
 - **Two fixed parts of the run limit** (`ralph/scripts/ci/agent_job.sh`). The PRD call and the loop are separate
   steps, and each has its own limit: `RALPH_CI_PRD_COST_LIMIT` and `RALPH_CI_LOOP_COST_LIMIT`.
   - `prepare`, `prd` and `loop` refuse to start unless both are positive and add up to no more than
@@ -436,6 +441,11 @@ out of its own environment and read the cost from the output stream. Those two c
 8. The steps of the agent job in `ralph/scripts/ci/agent_job.sh`: `prepare`, `prd`, `plan`, `loop` and `pack`.
    - The scripts run from the pinned checkout. The agent works on a second checkout of the same commit.
    - Only `prd` and `loop` get the key. The other three refuse to run with it.
+   - `prepare` runs `make validate` once on the untouched subject, with the loop's timeout, and refuses a base that
+     fails it. No story could pass there, and the calls would still cost money.
+   - One loop per job. After it, `prd` and `loop` refuse to run with the same state folder, because a step with the key
+     would load files that the agent left in the subject. This guards against a workflow mistake. It does not stop
+     agent code, which can write that folder.
    - `pack` runs after agent-made code has run, so its output is untrusted. The PR job decides.
    - The artifact holds committed work only. That includes commits of a story that failed; the PR text shows each
      story's status.
@@ -453,9 +463,28 @@ out of its own environment and read the cost from the output stream. Those two c
   that installs `bats`. CI mode does not start without the first two, and `make validate` fails without the third.
 - The public inputs inside the folder that the PRD call may read. That call has only the Read tool, and
   `--restricted` confines it to its working folder.
+- Three settings, beside the ones that `agent_job.sh` insists on:
+  - `BASH_DEFAULT_TIMEOUT_MS` above the time that `make validate` takes. The default is 120000 (2 minutes), and in bare
+    mode a command that reaches its timeout is stopped (Claude Code's env-vars and tools reference, read 2026-12-15).
+    Validation of this template took 106 to 150 seconds in a Codespace.
+  - `RALPH_VALIDATION_TIMEOUT`, in seconds, for the loop's own validation and the one in `prepare`. The default is 300,
+    which a slower runner could pass.
+  - `RALPH_INSTRUCTION`, to keep the stories inside the PR job's allow-list (3.5). Without it a story may write to
+    `src/` or `tests/`, and the PR job then rejects the whole patch.
+- The state folder, the subject and the output folder outside the consumer's checkout. The state folder is never
+  uploaded: it holds the raw logs.
+- Nothing after `loop` in the agent job is trusted (section 5). So no step after it gets a secret, the job has no
+  outputs, and no output of `loop` or `pack` goes into `${{ }}`.
 - Dependabot `gitsubmodule` updates.
 - A submodule bump to a commit that has the changes above.
 - A pinned CLI version. A bump repeats the scrub probes (3.3).
+
+**Before the first real run,** because no test has covered the job inside the real sandbox:
+
+1. One run of all five steps on a hosted runner with the real `bubblewrap` and `socat`, a dummy key and a fake API. It
+   has a symlink planted in the folder that the PRD call may read, to see whether the Read tool follows it out.
+2. Then one run that the owner dispatches, with one or two iterations and a low spend limit on the key. Compare the
+   cost that it reports with the Console before any further run.
 
 **Owner actions** (outside the repos):
 
@@ -478,6 +507,14 @@ out of its own environment and read the cost from the output stream. Those two c
     to it too.
   - **The scaffold adapter is a third.** The loop sources `.scaffolds/<name>.sh` from the checkout into its own
     shell, which holds the key. The folder is ignored by git, and the agent can write it.
+  - **The runner's command channels are a fourth, into later steps of the same job.** Code in the loop runs as the
+    runner's user. Through the file behind `GITHUB_ENV` it can set variables for later steps, through `GITHUB_PATH` it
+    can put its own programs first, and it can write to the step summary. Commands printed to the log, such as
+    `::error::` or `::add-mask::`, are processed too
+    ([workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands), read
+    2026-12-15). GitHub blocks overwriting `GITHUB_*` and `RUNNER_*` variables and setting `NODE_OPTIONS`. The page does
+    not say whether `GITHUB_PATH` also covers `run:` steps, so assume that it does. The PR job is a new machine, and
+    none of this reaches it.
   - **Not done, and not tested:** running validation under `bwrap` with its own PID namespace, which should hide
     the other processes from it. It would not close the hook route.
   - Hosted runners have open egress.

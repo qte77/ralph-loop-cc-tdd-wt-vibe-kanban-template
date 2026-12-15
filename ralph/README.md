@@ -794,7 +794,9 @@ no other secret, and a key with its own spend limit.
 
 For an unattended run on this template itself, `ralph/scripts/ci/agent_job.sh`
 wraps the loop in five workflow steps, from a fresh checkout to the patch that the
-PR job judges. Its header lists the steps and settings. It splits the run limit
+PR job judges. Its header lists the steps and settings. `prepare` first runs
+`make validate` and refuses a base that fails it. One job runs one loop: after it, no
+step of the script takes the key again. It splits the run limit
 into two fixed parts, `RALPH_CI_PRD_COST_LIMIT` for the call that writes the PRD and
 `RALPH_CI_LOOP_COST_LIMIT` for the loop. Each part can be overshot as described
 under run cost, so the total can pass `RALPH_RUN_COST_LIMIT`.
