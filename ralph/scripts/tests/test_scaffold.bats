@@ -123,7 +123,7 @@ teardown() {
 
         # It must still configure a usable identity for commits made
         # during the test.
-        [ "$(git config --get user.name)" = "Test User" ] || exit 1
+        [ "$(git config --global --get user.name)" = "Test User" ] || exit 1
     ) || fail "common-setup.bash did not isolate GIT_CONFIG_GLOBAL"
 
     local after_hash
