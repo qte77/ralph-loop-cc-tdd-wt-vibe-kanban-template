@@ -15,7 +15,20 @@ setup() {
   echo '{"loop_exit":0,"cost":{"spent_usd":1.25,"limit_usd":5,"calls":4,"stop_reason":null},"stories":[{"id":"STORY-001","status":"passed","title":"First"},{"id":"STORY-002","status":"pending","title":"Second"}]}' > "$J"
 }
 
-body() { git add -A; run bash "$SCRIPT" "$S" "$J" "$BASE" upstream/42.patch https://example.invalid/run/42 "$B"; [ "$status" -eq 0 ] || { echo "$output"; return 1; }; }
+# Put a stand-in for tool $1 first in the script's PATH; $REAL is the real tool
+BIN="$BATS_TEST_TMPDIR/bin"
+stub() {
+  mkdir -p "$BIN"; printf '#!/bin/bash\nREAL=%q\n%s\n' "$(type -P "$1")" "$2" > "$BIN/$1"; chmod +x "$BIN/$1"
+}
+# A PATH that holds the tools $2... and not $1
+only() {
+  local skip=$1 t; shift; rm -rf "$BIN"; mkdir "$BIN"
+  for t in "$@"; do [ "$t" = "$skip" ] || ln -s "$(type -P "$t")" "$BIN/$t"; done
+}
+
+build() { git add -A; run env PATH="$BIN:$PATH" bash "$SCRIPT" "$S" "$J" "$BASE" upstream/42.patch https://example.invalid/run/42 "$B"; }
+body() { build; [ "$status" -eq 0 ] || { echo "$output"; return 1; }; }
+failed() { [ "$status" -ne 0 ] || { echo "no failure"; return 1; }; [ ! -e "$B" ]; }
 line() { grep -n -m1 -F -- "$1" "$B" | cut -d: -f1; }
 # Print the body without its fenced blocks, by the CommonMark rule for backtick fences
 unfenced() {
@@ -82,7 +95,7 @@ unfenced() {
   ! grep -qE '@someone|#1[0-9]|GH-1|github\.com/o/r' "$B"; grep -qF 'Closes' "$B"
 }
 @test "control characters in the summary are replaced" {
-  jq '.stories[0].title = "a\u001b[2Kb‮c"' "$J" > "$J.n"; mv "$J.n" "$J"; echo x >> docs/guide.md; body
+  jq '.stories[0].title = "a\u001b[2Kb\u202ec"' "$J" > "$J.n"; mv "$J.n" "$J"; echo x >> docs/guide.md; body
   ! LC_ALL=C.UTF-8 grep -qP '[^\P{C}\t]' "$B"
 }
 @test "wrong types in the summary are shown as unknown" {
@@ -100,4 +113,41 @@ unfenced() {
   for i in $(seq 1 1500); do echo x > "docs/some-rather-long-file-name-number-$i.md"; done
   jq '.stories = [range(5000) | {id: "S\(.)", status: "passed", title: ("t" * 300)}]' "$J" > "$J.n"; mv "$J.n" "$J"
   body; [ "$(wc -m < "$B")" -lt 65536 ]; unfenced | grep -qi 'cut'
+}
+@test "text that grows when it is neutralised still fits" {
+  for i in $(seq 1 400); do printf '@%.0s' $(seq 1 70); echo; done >> ralph/LEARNINGS.md; body
+  [ "$(wc -m < "$B")" -lt 65536 ]; unfenced | grep -qi 'cut'
+}
+@test "a cut never leaves half a character" {
+  for i in 1 2 3; do
+    printf 'x%.0s' $(seq 1 "$i") >> ralph/LEARNINGS.md; for n in $(seq 1 900); do printf '中%.0s' $(seq 1 20); echo; done >> ralph/LEARNINGS.md
+    body; ! grep -qavx '.*' "$B"; unfenced | grep -qi 'cut'
+  done
+}
+@test "padding a file does not hide that it names a guard" {
+  { echo 'ralph_ci_check() { :; }'; seq 1 60000; } > ralph/scripts/lib/a.sh; body
+  [ "$(line ralph/scripts/lib/a.sh)" -lt "$(line '## Other files')" ]
+}
+
+# No PR text from a broken tool
+@test "a missing tool stops the PR text" {
+  tools=(git jq grep sed head tail stat mktemp cp rm cat)
+  echo x >> docs/guide.md; git add -A; bash=$(type -P bash)
+  for t in none "${tools[@]}"; do
+    only "$t" "${tools[@]}"; echo "without $t"
+    run env PATH="$BIN" "$bash" "$SCRIPT" "$S" "$J" "$BASE" upstream/42.patch https://example.invalid/run/42 "$B"
+    if [ "$t" = none ]; then [ "$status" -eq 0 ]; rm "$B"; else failed; [[ "$output" == *"missing tool: $t"* ]]; fi
+  done
+}
+@test "a git diff that fails stops the PR text" {
+  echo x >> docs/guide.md; echo y >> ralph/LEARNINGS.md
+  for o in --numstat --text --no-color; do
+    stub git "for a; do [ \"\$a\" != $o ] || exit 128; done; exec \"\$REAL\" \"\$@\""; echo "$o"; build; failed
+  done
+}
+@test "a failing search for guard names stops the PR text" {
+  echo x >> docs/guide.md; stub grep 'case "$*" in *RALPH_CI_*) exit 2 ;; esac; exec "$REAL" "$@"'; build; failed
+}
+@test "a failing search for backticks stops the PR text" {
+  echo x >> docs/guide.md; stub grep 'case "$*" in *\`+*) exit 2 ;; esac; exec "$REAL" "$@"'; build; failed
 }

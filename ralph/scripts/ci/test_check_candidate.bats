@@ -10,7 +10,7 @@ setup() {
   mkdir -p ralph/scripts/lib ralph/scripts/ci ralph/docs/templates docs/plans .github/workflows
   printf '#!/bin/bash\necho one\n' > ralph/scripts/ralph.sh; chmod +x ralph/scripts/ralph.sh
   echo 'x=1' > ralph/scripts/lib/a.sh; echo '# L' > ralph/LEARNINGS.md; echo r > ralph/REQUESTS.md; echo c > ralph/scripts/ci/check_candidate.sh
-  export LC_ALL=C.UTF-8; printf 'a​b\n' > docs/hidden.md
+  export LC_ALL=C.UTF-8; printf 'a\u200bb\n' > docs/hidden.md
   echo d > docs/guide.md; echo p > docs/plans/p.md; echo w > .github/workflows/w.yaml; echo m > Makefile
   git add -A; git commit -qm base; BASE=$(git rev-parse HEAD)
   git clone -q "$O" "$BATS_TEST_TMPDIR/agent"; git clone -q "$O" "$BATS_TEST_TMPDIR/subject"
@@ -19,9 +19,20 @@ setup() {
   cd "$BATS_TEST_TMPDIR/agent"
 }
 
+# Put a stand-in for tool $1 first in the script's PATH; $REAL is the real tool
+BIN="$BATS_TEST_TMPDIR/bin"
+stub() {
+  mkdir -p "$BIN"; printf '#!/bin/bash\nREAL=%q\n%s\n' "$(type -P "$1")" "$2" > "$BIN/$1"; chmod +x "$BIN/$1"
+}
+# A PATH that holds the tools $2... and not $1
+only() {
+  local skip=$1 t; shift; rm -rf "$BIN"; mkdir "$BIN"
+  for t in "$@"; do [ "$t" = "$skip" ] || ln -s "$(type -P "$t")" "$BIN/$t"; done
+}
+
 # Turn the agent's working tree into the artifact, then judge it
 pack() { git add -A -f; git diff --cached --binary "$BASE" > "$A/candidate.patch"; }
-judge() { run bash "$SCRIPT" "$A" "$BATS_TEST_TMPDIR/subject" "$BASE" "$OUT"; }
+judge() { run env PATH="$BIN:$PATH" bash "$SCRIPT" "$A" "$BATS_TEST_TMPDIR/subject" "$BASE" "$OUT"; }
 accepted() { [ "$status" -eq 0 ] || { echo "rc=$status $output"; return 1; }; [ -s "$OUT" ]; }
 rejected() { # expected reason
   [ "$status" -eq 1 ] || { echo "rc=$status $output"; return 1; }
@@ -91,24 +102,24 @@ rejected() { # expected reason
 
 # Hidden text in added lines: printf escapes, one test per kind
 hide() { printf "x$1y\n" >> docs/guide.md; pack; judge; rejected text; }
-@test "bidirectional override" { hide '‮'; }
-@test "bidirectional isolate" { hide '⁦'; }
-@test "right-to-left mark" { hide '‏'; }
-@test "zero-width space" { hide '​'; }
-@test "zero-width joiner" { hide '‍'; }
-@test "byte order mark inside a line" { hide '﻿'; }
-@test "soft hyphen" { hide '­'; }
+@test "bidirectional override" { hide '\u202e'; }
+@test "bidirectional isolate" { hide '\u2066'; }
+@test "right-to-left mark" { hide '\u200f'; }
+@test "zero-width space" { hide '\u200b'; }
+@test "zero-width joiner" { hide '\u200d'; }
+@test "byte order mark inside a line" { hide '\ufeff'; }
+@test "soft hyphen" { hide '\u00ad'; }
 @test "invisible tag characters" { hide '\U000e0041'; }
-@test "variation selector" { hide '️'; }
-@test "invisible filler letter" { hide 'ㅤ'; }
-@test "line separator" { hide ' '; }
+@test "variation selector" { hide '\ufe0f'; }
+@test "invisible filler letter" { hide '\u3164'; }
+@test "line separator" { hide '\u2028'; }
 @test "escape character" { hide '\x1b[2K'; }
 @test "carriage return" { hide '\r'; }
 @test "backspace" { hide '\b'; }
 @test "C1 control" { hide '\u009b'; }
 @test "invalid UTF-8" { hide '\xff'; }
-@test "hidden text in an added line that starts with ++" { printf '++ a‮b\n' >> docs/guide.md; pack; judge; rejected text; }
-@test "hidden text in a new file without a final newline" { printf 'a​b' > docs/n.md; pack; judge; rejected text; }
+@test "hidden text in an added line that starts with ++" { printf '++ a\u202eb\n' >> docs/guide.md; pack; judge; rejected text; }
+@test "hidden text in a new file without a final newline" { printf 'a\u200bb' > docs/n.md; pack; judge; rejected text; }
 @test "the message names the file, the line and the character" {
   printf 'ok\nok\n++ b/fake.md\nbad\ufe0f\n' >> docs/guide.md; pack; judge; rejected text
   [[ "$output" == *"docs/guide.md line 5: U+FE0F"* ]] || { echo "$output"; return 1; }
@@ -144,3 +155,43 @@ hide() { printf "x$1y\n" >> docs/guide.md; pack; judge; rejected text; }
   git -C "$BATS_TEST_TMPDIR/subject" commit -q --allow-empty -m moved; judge; rejected base
 }
 @test "one bad path among good ones" { echo 'x=2' > ralph/scripts/lib/a.sh; echo x >> Makefile; pack; judge; rejected path; }
+
+# The same verdict everywhere, and no verdict from a broken tool
+fresh() { git -C "$BATS_TEST_TMPDIR/subject" reset -q --hard; rm -f "$OUT"; }
+@test "the caller's locale does not change the verdict" {
+  printf 'café\n' >> docs/guide.md; pack; cp "$A/candidate.patch" "$BATS_TEST_TMPDIR/good"
+  printf 'a\u200bb\n' >> docs/guide.md; pack; cp "$A/candidate.patch" "$BATS_TEST_TMPDIR/hidden"
+  git reset -q --hard; printf 'x\n' > "docs/"$'\xc3\xa9'".md"; pack; cp "$A/candidate.patch" "$BATS_TEST_TMPDIR/name"
+  for l in C POSIX C.UTF-8 en_US.UTF-8 no_SUCH.UTF-8; do
+    export LC_ALL=$l; echo "locale $l"
+    cp "$BATS_TEST_TMPDIR/good" "$A/candidate.patch"; judge; accepted; fresh
+    cp "$BATS_TEST_TMPDIR/hidden" "$A/candidate.patch"; judge; rejected "line 3: U+200B"; fresh
+    cp "$BATS_TEST_TMPDIR/name" "$A/candidate.patch"; judge; rejected characters; fresh
+  done
+}
+@test "a missing tool rejects" {
+  tools=(git grep sed head stat realpath mktemp cp rm)
+  echo 'x=2' > ralph/scripts/lib/a.sh; pack; bash=$(type -P bash)
+  for t in none "${tools[@]}"; do
+    only "$t" "${tools[@]}"; echo "without $t"
+    run env PATH="$BIN" "$bash" "$SCRIPT" "$A" "$BATS_TEST_TMPDIR/subject" "$BASE" "$OUT"
+    if [ "$t" = none ]; then accepted; else rejected "tools: $t"; fi
+    fresh
+  done
+}
+@test "an error in the search for binary files rejects" {
+  printf 'a\0b' > docs/b.bin; pack; stub grep 'for a; do [ "$a" != "^-" ] || exit 2; done; exec "$REAL" "$@"'; judge; rejected binary
+}
+@test "a grep that never finds anything rejects" {
+  printf 'a\u200bb\n' >> docs/guide.md; pack; stub grep 'exit 1'; judge; rejected tools
+}
+@test "a git status that fails is not a clean checkout" {
+  echo 'x=2' > ralph/scripts/lib/a.sh; pack
+  stub git 'for a; do [ "$a" != status ] || exit 128; done; exec "$REAL" "$@"'; judge; rejected base
+}
+@test "a git diff that fails rejects" {
+  echo 'x=2' > ralph/scripts/lib/a.sh; pack
+  for o in --raw --numstat --full-index; do
+    stub git "for a; do [ \"\$a\" != $o ] || exit 128; done; exec \"\$REAL\" \"\$@\""; judge; rejected "git: "; fresh
+  done
+}

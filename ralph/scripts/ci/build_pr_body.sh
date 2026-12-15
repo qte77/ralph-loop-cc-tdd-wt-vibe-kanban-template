@@ -6,8 +6,10 @@
 #   PATCH_PATH   where the PR adds the patch, for the apply steps
 #
 # Diffs and story titles are agent text. They only appear in a fence longer than any backtick run in them,
-# with mentions, issue references and links broken up.
+# with mentions, issue references and links broken up. A tool that is missing or fails stops the script, and
+# then there is no OUT_BODY.
 set -euo pipefail
+export LC_ALL=C.UTF-8
 
 subject=$1 summary=$2 base=$3 patch_path=$4 run_url=$5 out=$6
 max_diff=30000 max_list=8000 # bytes; GitHub's limit for a PR body is 65536 characters
@@ -15,20 +17,25 @@ max_diff=30000 max_list=8000 # bytes; GitHub's limit for a PR body is 65536 char
 guard='RALPH_CI_|ralph_ci_|RALPH_PERMISSION_MODE|claude_(ci|permission|budget)_flags|COST_LIMIT|run_cost|ralph_refuse_ci_mode|ENV_SCRUB|check_candidate|build_pr_body'
 
 g() { git -C "$subject" -c core.hooksPath=/dev/null -c core.quotePath=true "$@"; }
+for t in git jq grep sed head tail stat mktemp cp rm cat; do
+  command -v "$t" > /dev/null || { echo "missing tool: $t" >&2; exit 1; }
+done
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
-# Print file $1 in a fence, cut to $2 bytes
+# Print file $1 in a fence, cut to whole lines within $2 bytes
 fenced() {
-  local text="$work/fenced" longest
-  head -c "$2" "$1" | iconv -c -f UTF-8 -t UTF-8 |
-    sed -E 's/@/(at)/g; s/#([0-9])/(no.)\1/g; s/([Gg][Hh])-([0-9])/\1 \2/g; s|://|:(slashes)|g' > "$text" || true
-  longest=$({ grep -oE '`+' "$text" || true; } | LC_ALL=C sort -r | head -n 1)
-  local mark='```'
-  [ "${#longest}" -lt 3 ] || mark="$longest\`"
+  local text="$work/fenced" cut="$work/cut" size last runs run rc=0 mark='```'
+  sed -E 's/@/(at)/g; s/#([0-9])/(no.)\1/g; s/([Gg][Hh])-([0-9])/\1 \2/g; s|://|:(slashes)|g' "$1" > "$text"
+  size=$(stat -c %s "$text")
+  if [ "$size" -gt "$2" ]; then head -c "$2" "$text" > "$cut"; sed '$d' "$cut" > "$text"; fi
+  runs=$(grep -a -oE '`+' "$text") || rc=$?
+  [ "$rc" -le 1 ] || { echo "the search for backticks failed" >&2; return 1; } # 1 means none
+  while read -r run; do [ "${#run}" -lt "${#mark}" ] || mark="$run\`"; done <<< "$runs"
   printf '%stext\n' "$mark"; cat "$text"
-  [ -z "$(tail -c 1 "$text")" ] || echo
+  last=$(tail -c 1 "$text")
+  [ -z "$last" ] || echo
   printf '%s\n' "$mark"
-  if [ "$(stat -c %s "$1")" -gt "$2" ]; then printf '\n**Cut here.** The rest is only in the patch file.\n'; fi
+  if [ "$size" -gt "$2" ]; then printf '\n**Cut here.** The rest is only in the patch file.\n'; fi
 }
 
 guard_files=(
@@ -37,21 +44,28 @@ guard_files=(
   docs/research/agentic-ci-hardening.md
 )
 
+# 0 for a guard file, 1 for another, 2 or more for an error. Searches the whole file, old and new.
 is_guard() {
   local f
   for f in "${guard_files[@]}"; do [ "$1" != "$f" ] || return 0; done
-  g show ":$1" 2> /dev/null | grep -qaE "$guard" && return 0
-  g show "$base:$1" 2> /dev/null | grep -qaE "$guard"
+  g diff --cached --text -U1000000 --no-renames --no-ext-diff --no-textconv "$base" -- "$1" > "$work/both" || return 2
+  grep -qaE "$guard" "$work/both"
 }
 
 : > "$work/guard"; : > "$work/other"; prompts=()
+g diff --cached --numstat -z --no-renames --no-ext-diff --no-textconv "$base" > "$work/files"
 while IFS=$'\t' read -r -d '' added removed path; do
   case $path in
     ralph/LEARNINGS.md | ralph/docs/templates/*) prompts+=("$path"); continue ;;
   esac
-  list=other; if is_guard "$path"; then list=guard; fi
+  rc=0; is_guard "$path" || rc=$?
+  case $rc in
+    0) list=guard ;;
+    1) list=other ;;
+    *) echo "the search for guard names failed" >&2; exit 1 ;;
+  esac
   printf '%s (+%s -%s)\n' "$path" "$added" "$removed" >> "$work/$list"
-done < <(g diff --cached --numstat -z --no-renames --no-ext-diff --no-textconv "$base")
+done < "$work/files"
 
 # Numbers and stories from the agent's summary; anything of another type is "unknown"
 number() { jq -r "try ($1 | if type == \"number\" then tostring else \"unknown\" end) catch \"unknown\"" "$summary" 2> /dev/null || echo unknown; }
@@ -102,4 +116,5 @@ Pushing that branch runs agent-written tests in the template's CI.
 
 Generated with Claude <noreply@anthropic.com>
 TEXT
-} > "$out"
+} > "$work/body"
+cp "$work/body" "$out"

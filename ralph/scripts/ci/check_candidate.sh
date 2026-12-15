@@ -7,8 +7,9 @@
 # Exit: 0 accepted and OUT_PATCH written, 1 rejected, 3 the agent changed nothing.
 #
 # Everything in ARTIFACT_DIR is untrusted. The rules look at git's own parse of the applied patch, never
-# at the patch text, and agent-made names are printed with %q only.
+# at the patch text, and agent-made names are printed with %q only. A tool that is missing or fails rejects.
 set -euo pipefail
+export LC_ALL=C.UTF-8 # the same verdict whatever the caller's locale is
 
 artifact=$1 subject=$2 base=$3 out=$4
 max_patch=524288 max_summary=65536
@@ -18,6 +19,29 @@ denied=(docs/plans/ ralph/scripts/ci/) # beats an allow; lower case, compared wi
 
 reject() { printf 'REJECTED %s\n' "$1" >&2; exit 1; }
 g() { git -C "$subject" -c core.hooksPath=/dev/null -c core.quotePath=true "$@"; }
+
+for t in git grep sed head stat realpath mktemp cp rm; do
+  command -v "$t" > /dev/null || reject "tools: $t is missing"
+done
+raw=$(mktemp); trap 'rm -f "$raw"' EXIT
+
+# Number of the first line in $raw that matches "grep $@", empty if none. Only grep's 1 means no match.
+first_line() {
+  local rc=0 hit
+  hit=$(grep -a -n -m1 "$@" "$raw") || rc=$?
+  [ "$rc" -le 1 ] || return "$rc"
+  printf '%s' "${hit%%:*}"
+}
+
+# Characters that a viewer hides or that reorder text: control, format and unassigned characters except tab,
+# line separators, variation selectors, blank fillers
+hidden='[^\P{C}\t]|[\p{Zl}\p{Zp}\x{034F}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{2800}\x{3164}\x{FFA0}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]'
+
+# Finding nothing only counts if grep finds a known case here, in this locale
+printf '+a\tb\n+a\xe2\x80\x8bb\n' > "$raw"
+[ "$(first_line -P "^\+.*(?:$hidden)")" = 2 ] || reject "tools: grep does not find hidden characters"
+printf '+a\n+a\xff\n' > "$raw"
+[ "$(first_line -v -x '.*')" = 2 ] || reject "tools: grep does not find invalid UTF-8"
 
 # 1. Exactly the two expected regular files, each within its size limit
 shopt -s nullglob dotglob
@@ -32,7 +56,8 @@ done
 
 # 2. Apply to the index of a clean checkout of the base commit
 [ "$(g rev-parse HEAD)" = "$base" ] || reject "base: subject is not at the base commit"
-[ -z "$(g status --porcelain --ignored)" ] || reject "base: subject is not clean"
+state=$(g status --porcelain --ignored) || reject "base: git status failed"
+[ -z "$state" ] || reject "base: subject is not clean"
 g apply --index --whitespace=nowarn "$(realpath "$artifact/candidate.patch")" > /dev/null 2>&1 ||
   reject "apply: git does not accept the patch"
 
@@ -45,7 +70,7 @@ judge_path() {
   for p in "${denied[@]}"; do [[ $lower == "$p"* ]] && ok=false; done
   $ok || { echo path; return; }
   local -a parts
-  IFS=/ read -ra parts <<< "$lower"
+  IFS=/ read -ra parts <<< "$lower" || { echo name; return; }
   for part in "${parts[@]}"; do
     case $part in
       .* | agents.md | claude.md | claude.local.md | makefile* | package.json | package-lock.json | \
@@ -61,8 +86,7 @@ judge_mode() { # old, new
   esac
 }
 
-raw=$(mktemp); trap 'rm -f "$raw"' EXIT
-g diff --cached --raw -z --no-renames --no-ext-diff "$base" > "$raw"
+g diff --cached --raw -z --no-renames --no-ext-diff "$base" > "$raw" || reject "git: diff --raw failed"
 count=0 bad=0
 while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
   count=$((count + 1))
@@ -74,15 +98,13 @@ done < "$raw"
 [ "$count" -gt 0 ] || { echo "no change"; exit 3; }
 
 # A reviewer cannot read a binary change; numstat shows it as "-	-"
-g diff --cached --numstat --no-renames --no-ext-diff --no-textconv "$base" > "$raw"
-if grep -q '^-' "$raw"; then reject "binary: the patch changes a binary file"; fi
+g diff --cached --numstat --no-renames --no-ext-diff --no-textconv "$base" > "$raw" || reject "git: diff --numstat failed"
+n=$(first_line '^-') || reject "binary: the search for binary files failed"
+[ -z "$n" ] || reject "binary: the patch changes a binary file"
 
 # 4. The committed patch comes from this index, not from the agent's file
-g diff --cached --full-index --no-renames --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ "$base" > "$raw"
-
-# The patch is all the reviewer sees, so an added line must not hold text that a viewer hides or reorders:
-# control, format and unassigned characters except tab, line separators, variation selectors, blank fillers
-hidden='[^\P{C}\t]|[\p{Zl}\p{Zp}\x{034F}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{2800}\x{3164}\x{FFA0}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]'
+g diff --cached --full-index --no-renames --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ "$base" > "$raw" ||
+  reject "git: diff failed"
 
 # Print "file line N" for the added line at line $1 of the checked patch. Counts each hunk's lines, so an
 # added line that looks like a file header is not taken for one.
@@ -105,21 +127,14 @@ locate() {
   done < "$raw"
 }
 
-# First matching line number of "grep $@" on the checked patch, empty if none. A failing grep rejects.
-first_line() {
-  local rc=0 hit
-  hit=$(LC_ALL=C.UTF-8 grep -a -n -m1 "$@" "$raw") || rc=$?
-  [ "$rc" -le 1 ] || return "$rc"
-  printf '%s' "${hit%%:*}"
-}
-
-# Lines that are not valid UTF-8 do not match ".*"
+# The patch is all the reviewer sees, so an added line must not hold hidden text. Lines that are not valid
+# UTF-8 do not match ".*".
 n=$(first_line -v -x '.*') || reject "text: the check for invalid UTF-8 failed"
 [ -z "$n" ] || reject "text: $(LC_ALL=C locate "$n"): invalid UTF-8"
 n=$(first_line -P "^\+.*(?:$hidden)") || reject "text: the check for hidden characters failed"
 if [ -n "$n" ]; then
-  char=$(sed -n "${n}p" "$raw" | LC_ALL=C.UTF-8 grep -a -o -P "$hidden" | head -n 1) || true
-  reject "text: $(LC_ALL=C locate "$n"): U+$(LC_ALL=C.UTF-8 printf '%04X' "'$char")"
+  char=$(sed -n "${n}p" "$raw" | grep -a -o -P "$hidden" | head -n 1) || true
+  reject "text: $(LC_ALL=C locate "$n"): U+$(printf '%04X' "'$char")"
 fi
 
 cp "$raw" "$out"

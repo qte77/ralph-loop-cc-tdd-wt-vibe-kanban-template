@@ -116,6 +116,9 @@ that, so the first version of this design could never open a PR. Instead:
     `github.sha`. The repository URL is fixed in the workflow.
   - They sit in their own checkout, never the one that gets the patch.
   - Nothing from the artifact chooses a path, a ref or a script name.
+  - They set their own locale, so the checks give the same verdict everywhere. A tool that is missing or fails
+    means no patch and no PR text. `grep` first has to find a known hidden character before "nothing found"
+    counts.
 - The check step and the PR-text step get no token. Only the later step that makes the commit and the PR does.
 - `permissions: contents: write` and `pull-requests: write`, `cache-mode: none`, and no environment, so it
   never sees the API key.
