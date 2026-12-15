@@ -2,8 +2,8 @@
 """Report Claude Code changelog lines that mention items this template uses.
 
 Inputs: the CC CHANGELOG.md, docs/cc-surface-inventory.md and a baseline version.
-For every version newer than the baseline, lines naming an inventoried item are
-reported. Standard library only.
+For every version newer than the baseline, lines that name an inventoried item and
+signal a breaking change (see is_breaking) are reported. Standard library only.
 
 Exit codes: 0 = nothing matched, 1 = matches found (report written to --out-dir),
 2 = error (unreadable or empty input, parse failure, bad baseline).
@@ -35,7 +35,10 @@ BREAKING_PHRASES = re.compile(
 )
 CODE_SPAN = re.compile(r"`([^`]+)`", ASCII)
 ROW_KINDS = {"flag", "env", "setting", "hook event"}
-ZWSP = "​"
+ZWSP = "\u200b"
+# GitHub rejects an issue body over 65536 characters; these two keep it near 50000.
+MAX_LINES = 100
+MAX_LINE_CHARS = 500
 
 
 class DriftError(Exception):
@@ -158,14 +161,16 @@ def check(changelog: str, inventory: str, baseline: str) -> list[tuple[str, list
 
 
 def render_body(version: str, lines: list[str]) -> str:
-    """Issue body: lines in a code fence longer than any backtick run, @ neutralised."""
-    safe = [ln.replace("@", "@" + ZWSP) for ln in lines]
+    """Issue body: lines in a code fence longer than any backtick run, @ neutralised, size cap."""
+    safe = [ln.replace("@", "@" + ZWSP)[:MAX_LINE_CHARS] for ln in lines[:MAX_LINES]]
+    left_out = len(lines) - len(safe)
+    note = f"\n{left_out} more matching line(s) left out; see the changelog.\n" if left_out else ""
     longest = max((len(r) for ln in safe for r in re.findall(r"`+", ln)), default=0)
     fence = "`" * max(3, longest + 1)
     return (
         f"The Claude Code {version} changelog mentions items listed in "
         "`docs/cc-surface-inventory.md`. Check whether the template needs a change.\n\n"
-        f"{fence}text\n" + "\n".join(safe) + f"\n{fence}\n"
+        f"{fence}text\n" + "\n".join(safe) + f"\n{fence}\n{note}"
     )
 
 
@@ -184,7 +189,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
     if not hits:
-        print(f"No inventoried item mentioned after {args.baseline}.")
+        newest = latest_version(changelog)
+        print(
+            f"No inventoried item mentioned after {args.baseline} (newest version read: {newest})."
+        )
         return 0
     try:
         out = Path(args.out_dir)

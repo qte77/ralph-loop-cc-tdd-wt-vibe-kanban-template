@@ -55,6 +55,8 @@ future need in `docs/plans/2026-11-17-0001-template-backlog.md:86`.
 
 ## Owner decisions (2026-12-14, from issue #129)
 
+1. **`--permission-mode auto --permission-prompts none` instead of `--dangerously-skip-permissions`.**
+   Done: the example flags in `docs/UserStory.md` and
    `docs/research/engine-model-ui-adapter-contracts.md` now show
    `["-p", "--permission-mode", "auto", "--permission-prompts", "none"]`, the non-bypass mode
    `ralph/README.md` describes. No text in the repo is about a sandboxed container, devcontainer or VM,

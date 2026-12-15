@@ -2,7 +2,8 @@
 # (the CC flags, env vars and settings this template uses) and opens one issue per
 # CC version newer than CC_BASELINE that mentions an inventoried item.
 # Uses only this repo's GITHUB_TOKEN; no cross-repo token. Stateless: an issue titled
-# "CC drift: v<version>" (open or closed) means that version was already handled.
+# "CC drift: v<version>" (open or closed) that this workflow's bot opened means that version was
+# already handled. At most MAX_ISSUES open per run; the next run opens the rest.
 # Only changelog lines that signal a breaking change count: they start with Changed, Removed,
 # Deprecated, Renamed or Breaking, or contain a phrase such as "no longer" or "replaced".
 # Raise CC_BASELINE to the newest CC version you have reviewed to stop re-scanning.
@@ -16,9 +17,11 @@ on:
     - cron: '0 9 * * 1'  # Weekly on Monday 09:00 UTC
   workflow_dispatch:
 
-permissions:
-  contents: read
-  issues: write
+permissions: {}
+
+concurrency:
+  group: cc-drift-check
+  cancel-in-progress: false
 
 env:
   # Latest CC version in the changelog when this workflow was added (2026-12-13),
@@ -31,6 +34,10 @@ jobs:
     name: Check CC changelog against the inventory
     if: github.event_name == 'workflow_dispatch' || vars.CC_DRIFT_CHECK == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -38,7 +45,7 @@ jobs:
 
       - name: Fetch CC CHANGELOG.md
         run: |
-          curl -sSfL "$CC_CHANGELOG_URL" -o "$RUNNER_TEMP/CC-CHANGELOG.md"
+          curl -sSfL --proto '=https' --max-time 60 --max-filesize 5000000 "$CC_CHANGELOG_URL" -o "$RUNNER_TEMP/CC-CHANGELOG.md"
           echo "Downloaded $(wc -l < "$RUNNER_TEMP/CC-CHANGELOG.md") lines"
 
       - name: Compare changelog with the inventory
@@ -75,13 +82,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          MAX_ISSUES: '10'
         run: |
           set -euo pipefail
           test -s "$RUNNER_TEMP/drift/versions.json" \
             || { echo "::error::checker reported matches but wrote no versions.json"; exit 1; }
           # Page through every issue (open and closed); a failed lookup fails the run
           # instead of risking duplicates. Not the search API, which is fuzzy and lags.
-          gh api --paginate "repos/$GH_REPO/issues?state=all&per_page=100" --jq '.[].title' \
+          # Only issues this workflow's bot opened count, so nobody else's title can hide a version.
+          gh api --paginate "repos/$GH_REPO/issues?state=all&per_page=100" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and .pull_request == null) | .title' \
             > "$RUNNER_TEMP/titles.txt"
           # Via a file, so a jq failure trips `set -e` (process substitution would hide it).
           jq -r '.[]' "$RUNNER_TEMP/drift/versions.json" > "$RUNNER_TEMP/versions.txt"
@@ -99,6 +109,11 @@ jobs:
               echo "::warning::$title already has an issue; skipped"
               skipped=$((skipped + 1))
               continue
+            fi
+            if [ "$created" -ge "$MAX_ISSUES" ]; then
+              echo "::warning::stopped after $MAX_ISSUES new issues; the next run opens the rest"
+              echo "Stopped after $MAX_ISSUES new issues; the next run opens the rest." >> "$GITHUB_STEP_SUMMARY"
+              break
             fi
             gh issue create --title "$title" --body-file "$RUNNER_TEMP/drift/$v.md"
             printf '%s\n' "$title" >> "$RUNNER_TEMP/titles.txt"
