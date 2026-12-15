@@ -1,6 +1,7 @@
 # Agentic CI for Ralph consumers: hardened design
 
-**Status:** design for a tier 3 review, 2026-12-14. No workflow code until it is reviewed.
+**Status:** design for a tier 3 review, 2026-12-14, revised 2026-12-15 after the first review. No workflow
+code until it is reviewed.
 **Scope:** the weekly workflow in `qte77/learnings-ralphy` and `qte77/research-ralphy` (both public), and
 the Ralph loop changes it needs. Owner decisions so far: keep the job in CI but harden it; agentic CI is
 allowed when each job has a tier 3 review and the controls below.
@@ -57,7 +58,9 @@ Checked on 2026-12-14 against this template at `113a921` and both consumers' `ma
 
 ### 3.1 Two jobs
 
-This follows the two-job shape of paperverse's `sync-real-feed.yml` (estate row S4o).
+This follows the two-job shape of paperverse's `sync-real-feed.yml` (estate row S4o). That workflow mints an
+App token only as an opt-in and otherwise falls back to `github.token`. This design uses `GITHUB_TOKEN` on
+purpose (see "Token and approval gate" below).
 
 **Agent job**:
 
@@ -65,28 +68,63 @@ This follows the two-job shape of paperverse's `sync-real-feed.yml` (estate row 
 - Triggers: `workflow_dispatch` and `schedule` only. Never `pull_request_target`.
 - `timeout-minutes` on the job.
 - A `concurrency` group per repository, so two runs never overlap.
-- No `actions/cache` and no `cache:` input on setup actions, so a run cannot poison a cache that another
-  workflow reads.
+- `cache-mode: none` on the job, so its token can neither restore nor save a cache.
+  - This is the control. Leaving out `actions/cache` is not one: hostile code in the job could use the job's
+    cache access directly.
+  - The key takes `read`, `write`, `write-only` or `none`. That an omitted key means write access on
+    `schedule` and `workflow_dispatch` is inferred from two statements on GitHub's dependency-caching page:
+    an omitted key defaults to write on a trusted trigger, and both events are among the triggers that can
+    write caches in the default branch's scope.
+  - No `actions/cache` step and no `cache:` input on setup actions either, as hygiene.
 - The only secret is the API key, held in a protected environment (3.6).
 - Output: a binary `git diff` against the base commit, plus a JSON summary of the stories run, cost and
-  exit status. Both go up as an artifact. The job pushes nothing.
+  exit status. Both go up as an artifact with a short `retention-days`. The job pushes nothing.
 
 **PR job** (`needs: agent`):
 
 - Runs only `git`, `jq` and `gh`. It runs nothing from the repo or the artifact: no `make`, no
   pre-commit, no Python.
+- `permissions: contents: write` and `pull-requests: write`, `cache-mode: none`, and no environment, so it
+  never sees the API key.
 - Checks out the base commit with `persist-credentials: false` and downloads the artifact into
-  `RUNNER_TEMP`, never into the checkout.
-- Accepts the patch only if all of these hold:
-  - `git apply --check` passes;
-  - every path is on an allow-list (3.5);
-  - there are no symlinks, no mode changes and no submodule changes;
-  - the patch is under a size limit.
-- Commits through the GraphQL `createCommitOnBranch` mutation, as S4o does, so the commit is signed. An
-  App token is preferred: a PR opened with `GITHUB_TOKEN` is unsigned, and per the GitHub docs it does not
-  start the checks, which is unverified here.
+  `RUNNER_TEMP`, never into the checkout. The base SHA is the workflow's own `github.sha`, never a value
+  from the artifact.
+- Before reading the artifact, checks that it holds exactly the expected names, that each is a regular file,
+  and that each is under a size limit.
+- Applies the patch with `git apply --index`, then judges git's own parse of the result, never the patch
+  text: `git diff --cached --raw -z --no-renames <base SHA>`. It stops unless every entry passes:
+  - the path is on the allow-list and hits no reject rule (3.5). Deletions count, and with
+    `--no-renames` a rename shows as a deletion plus an addition, so both paths are checked;
+  - the old and the new mode are each `100644`, or `000000` for the missing side of an addition or a
+    deletion. That rejects symlinks, submodules, executable files and mode changes.
+- Commits through the GraphQL `createCommitOnBranch` mutation, as S4o does, with the file contents taken from
+  the index that was just checked.
+  - GitHub's docs say such commits are "automatically signed by GitHub if supported". Whether that covers
+    this token is not stated, so it stays a test. A `git push` from the job would be unsigned.
+  - The mutation's input has a path and contents per file, and no mode field. That is one more reason to
+    reject anything but `100644`.
+- The branch name is built from the run ID only.
+- Agent text (the learnings diff and the JSON summary) is untrusted in the PR body too: cap its length, put it
+  in a code fence longer than any backtick run in it, and neutralise closing keywords and @mentions.
 - Agent text reaches shell steps only through files and `env:`, never through `${{ }}`.
 - The PR body says the PR is agent-generated and needs a tier 3 review. No auto-merge.
+
+**Token and approval gate.** The PR job uses `GITHUB_TOKEN`, not an App token, to keep a human before any
+agent-written code runs in a PR workflow.
+
+- GitHub creates the `pull_request` runs of a PR that `GITHUB_TOKEN` opens or updates in an
+  approval-required state. A user with write access starts them. They are not skipped.
+- So the reviewer reads the diff first and approves the runs second. `src/` and `tests/` are agent-written,
+  and a PR workflow that runs the tests runs that code.
+- An App token would start those runs at once, with no human before them. Closing and reopening the PR as a
+  user probably does the same (not tested), so do neither before reading the diff.
+- If a consumer later moves to an App token, this gate is gone. These become preconditions first:
+  - every PR-triggered workflow has no secrets, a read-only token, and `cache-mode: read` or `none`;
+  - the App is installed on that one repository, with contents and pull-requests write only. Leave out the
+    separate "Workflows" permission, which GitHub's docs tell an App to request for editing
+    `.github/workflows`. That GitHub refuses such an edit without it is unverified here.
+- `GITHUB_TOKEN` can open a PR only where the repository allows Actions to create pull requests. On
+  2026-12-15 that setting is on in `research-ralphy` and off in `learnings-ralphy` (owner action, section 4).
 
 **Depends on S4o (unverified):** the signed-commit path is proven only after the first scheduled
 paperverse run on 2026-12-16. Until then, treat signing here as unverified.
@@ -95,7 +133,8 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
 
 - **Template.**
   - Drop `--remote`. The consumer's submodule pin is the code CI runs.
-  - Bump the pin by PR after review. Dependabot's `gitsubmodule` ecosystem can open the bump PRs.
+  - Bump the pin by PR after review. Dependabot's `gitsubmodule` ecosystem can open the bump PRs. A bump
+    changes the code that runs next to the key, so it gets a tier 3 review, never the mechanical check.
   - The first bump must land on a commit without `eval` and `--dangerously-skip-permissions`;
     `ralph/scripts/tests/test_permission_mode.bats` checks for both.
   - Until that bump, the workflow stays disabled.
@@ -104,7 +143,8 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
   - Turn the auto-updater off.
   - The version is one of the pins CI3 tracks.
 - **Plugins.** Load any plugin skill a prompt needs with `--plugin-dir`, from a checkout of
-  `qte77/claude-code-plugins` at a fixed SHA. In bare mode plugins load only that way.
+  `qte77/claude-code-plugins` at a fixed SHA. In bare mode plugins load only through a flag; `--plugin-url`
+  is the other one, and CI does not use it.
   - This design rewrites the prompts instead (3.4), so the first version needs no plugin.
 - **No unpinned installs in the agent job.** That rules out `npx`, `npm -g` without a version, and
   `pip install` without a lockfile. The template's `Makefile:90` installs the CLI unpinned; CI must not
@@ -116,16 +156,24 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
   - `--bare`
   - `--setting-sources user`
   - `--permission-mode dontAsk --permission-prompts none`
-  - `--tools` with only the tools a story needs
+  - `--tools` with only the names of the built-in tools a story needs
+  - `--allowedTools` with the edit tools and one Bash pattern per build and test command
   - `--max-turns`
   - `--max-budget-usd`
-- The tool list allows Bash only as patterns for the build and test commands.
-- What the flags do (vendor docs, read 2026-12-14):
+- `--tools` and `--allowedTools` do different jobs, and the set needs both:
+  - `--tools` picks which tools exist. It takes tool names; its docs row mentions no patterns.
+  - `--allowedTools` takes permission rules, such as a Bash pattern, for calls that run without a prompt.
+  - `dontAsk` denies every call that would prompt. Without `--allowedTools`, every edit and build command is
+    denied and the loop does nothing.
+- What the flags do (vendor docs, read 2026-12-14 and 2026-12-15):
   - `--bare` skips auto-discovery of hooks, skills, MCP servers and `CLAUDE.md`.
-  - `--setting-sources` picks which setting files load. That `user` alone keeps project and local
-    settings out is inferred from the flag's description, not stated in the docs. The implementation
-    needs a test that writes a local settings file with an allow rule and an `env` value, and checks
-    that neither applies.
+  - `--setting-sources user` turns off project configuration such as `.claude/settings.json`, `CLAUDE.md` and
+    `.mcp.json` (`debug-your-config`). `.claude/settings.local.json` belongs to the separate `local` source,
+    per the Agent SDK's source table. The implementation still needs a test that writes a local settings
+    file with an allow rule and an `env` value, and checks that neither applies.
+  - Some files load regardless. `~/.claude/settings.json` is the `user` source itself, and managed settings
+    still apply. The SDK docs list `~/.claude.json` as always read; that this holds for the CLI flag is
+    inferred.
 - These flags are hygiene, not a boundary:
   - Code the agent runs can write `~/.claude/settings.json` or any other file. Hosted runners give
     passwordless `sudo`.
@@ -165,21 +213,41 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
 - **PR job allow-list.**
   - Allowed by default: `src/`, `tests/`, `docs/` (without `docs/plans/`), and the learnings file.
   - Each consumer can narrow this list.
-  - Always rejected: `.github/`, `.claude/`, `.gitmodules`, the submodule pin, `Makefile*`, `config/`,
-    `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, lockfiles and dependency manifests.
+  - Always rejected, and a reject beats an allow:
+    - By name, at any depth: a path is rejected if any of its components matches, without regard to case.
+      - Agent instructions and settings: `.claude`, `.agents`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md`,
+        `CLAUDE.local.md`. A nested one, such as `docs/CLAUDE.md`, would instruct later dev sessions.
+      - Git and review: `.github`, `.gitmodules`, `.gitattributes`. A nested `.gitattributes` can hide a
+        diff from the reviewer (`-diff`, `linguist-generated`).
+      - Build: `Makefile*`, lockfiles and dependency manifests.
+    - By path: `config/`, the `ralph` submodule and `ralph/REQUESTS.md`.
+  - Not rejected: `conftest.py` and any other file a test run loads by itself. A TDD loop has to write
+    tests, so this is accepted: those files run when someone runs the tests. The approval gate (3.1) and the
+    tier 3 review come before that.
 
 ### 3.6 Key, spend and cost
 
 - **The key.** Use a dedicated key in its own Console workspace, with a spend limit set there.
-  - Keep it as an environment secret, in an environment that has a required reviewer.
-  - No other workflow can read that environment.
+  - Keep it as an environment secret. An environment is not private to one workflow: a job in any workflow of
+    the repository can name it. Its settings are the control:
+    - Deployment branches: "Selected branches and tags" with the default branch as the only pattern. The
+      rule is matched against the run's `GITHUB_REF`.
+    - A required reviewer. The job cannot read the secret until the reviewer approves.
+    - Admin bypass off. GitHub's default lets administrators bypass the rules.
+    - Self-review stays allowed. The owner is the only reviewer and also dispatches, so "Prevent
+      self-review" would block every run. The approval is then a deliberate second step by the same person,
+      not a second pair of eyes.
+  - With the reviewer removed (the unattended option below), the branch rule is the only setting left. Any
+    workflow merged to the default branch could then read the key, so workflow changes need a tier 3 review.
 - **Cost bounds** (vendor docs):
   - `--max-budget-usd` stops one run once estimated spend reaches the amount, and spend can overshoot it.
   - It is per invocation, so it does not bound a loop of many calls.
   - The hard bounds are the Console spend limit and the job's `timeout-minutes`.
 - **A run-wide limit in the loop.** Ralph has none today: `RALPH_COST_LIMIT` is per call.
   - In CI mode, each call writes its result as `--output-format json`.
-  - The loop adds `total_cost_usd` after each call and stops at `RALPH_RUN_COST_LIMIT`.
+  - The loop adds `total_cost_usd` after each call and stops at `RALPH_RUN_COST_LIMIT`. The docs call that
+    figure a client-side estimate that can differ from the bill.
+  - A call that was killed may leave no result. The loop then counts the per-call cap as spent and stops.
   - CI needs no human-readable stream, which is what blocked this in #90.
 - Start with fewer iterations than today's 25, and raise them only after reviewed runs.
 - **Schedule.** A required reviewer turns a weekly schedule into a weekly approval.
@@ -214,9 +282,14 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
 - Dependabot `gitsubmodule` updates.
 - A submodule bump to a commit that has the changes above.
 
-**Owner actions** (outside the repos): a dedicated Console workspace and key with a spend limit; the
-environment with a required reviewer and the secret; an App for signed commits, or the S4o App if it can
-be shared; the schedule decision.
+**Owner actions** (outside the repos):
+
+- A dedicated Console workspace and key with a spend limit.
+- The environment with the secret and the settings in 3.6.
+- "Allow GitHub Actions to create and approve pull requests" in `learnings-ralphy`, where it is off.
+- The schedule decision.
+- An App only if the signing test fails with `GITHUB_TOKEN`. That drops the approval gate, so the
+  preconditions in 3.1 apply first.
 
 ## 5. Residual risk for the owner to accept
 
@@ -226,6 +299,9 @@ be shared; the schedule decision.
     looks wrong.
   - Restricting egress needs a self-hosted runner or an egress-control action. That is not part of
     this design.
+- **The artifact and the logs can carry the key out too.** Both repositories are public, so assume anyone can
+  read them. Log redaction looks for exact matches, so a hostile run can write the key encoded. Short
+  retention only narrows the window.
 - **Public inputs can carry prompt injection.** The PR job's allow-list and the human tier 3 review of
   every PR bound it.
 - **Signing rests on the S4o path,** which is unproven until 2026-12-16.
@@ -235,9 +311,17 @@ be shared; the schedule decision.
 - **Code:** this template at `113a921`. Both consumers' workflow, prompt and `config/compound.env` on
   `main`. paperverse `.github/workflows/sync-real-feed.yml` on `main`. The cc-meta `SKILL.md` files in
   `qte77/claude-code-plugins`.
-- **Vendor docs** (code.claude.com, read 2026-12-14): `cli-reference`, `env-vars`, `headless`,
-  `permissions`. Plus `claude --help` for 2.1.347.
+- **Claude Code docs** (code.claude.com, read 2026-12-14 and 2026-12-15): `cli-reference`, `env-vars`,
+  `headless`, `permissions`, `permission-modes`, `debug-your-config`, `agent-sdk/claude-code-features`. Plus
+  `claude --help` for 2.1.347.
+- **GitHub docs** (docs.github.com, read 2026-12-15): dependency caching, `GITHUB_TOKEN`, deployments and
+  environments, secure use, storing artifacts, repository Actions settings, GitHub App permissions, and the
+  GraphQL `createCommitOnBranch` and `FileChanges` entries.
 - **Not verified here:**
-  - whether `--setting-sources user` alone keeps project and local settings out (3.3, test planned);
-  - whether PRs opened with `GITHUB_TOKEN` skip checks (3.1);
-  - the S4o signing path (3.1).
+  - that `--setting-sources user` keeps `.claude/settings.local.json` out in practice (3.3, test planned);
+  - whether a `createCommitOnBranch` commit made with `GITHUB_TOKEN` is signed (3.1, the S4o path);
+  - whether closing and reopening the PR as a user starts its runs without the approval (3.1);
+  - whether GitHub refuses a workflow edit from an App without the "Workflows" permission (3.1);
+  - who can read artifacts and logs of a public repository. The docs page only says read access is needed
+    (section 5);
+  - Console workspace spend limits (3.6).
