@@ -116,8 +116,10 @@ agent-written code runs in a PR workflow.
   approval-required state. A user with write access starts them. They are not skipped.
 - So the reviewer reads the diff first and approves the runs second. `src/` and `tests/` are agent-written,
   and a PR workflow that runs the tests runs that code.
-- An App token would start those runs at once, with no human before them. Closing and reopening the PR as a
-  user probably does the same (not tested), so do neither before reading the diff.
+- An App token would start those runs at once, with no human before them.
+- Closing and reopening the PR as a user skips the approval too. Seen once, on 2026-12-15, on
+  `claude-code-plugins` PR 349: the bot PR's runs were `action_required`, and the reopen started new runs at
+  once. So do not reopen an agent PR before reading its diff.
 - If a consumer later moves to an App token, this gate is gone. These become preconditions first:
   - every PR-triggered workflow has no secrets, a read-only token, and `cache-mode: read` or `none`;
   - the App is installed on that one repository, with contents and pull-requests write only. Leave out the
@@ -320,7 +322,6 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
 - **Not verified here:**
   - that `--setting-sources user` keeps `.claude/settings.local.json` out in practice (3.3, test planned);
   - whether a `createCommitOnBranch` commit made with `GITHUB_TOKEN` is signed (3.1, the S4o path);
-  - whether closing and reopening the PR as a user starts its runs without the approval (3.1);
   - whether GitHub refuses a workflow edit from an App without the "Workflows" permission (3.1);
   - who can read artifacts and logs of a public repository. The docs page only says read access is needed
     (section 5);
