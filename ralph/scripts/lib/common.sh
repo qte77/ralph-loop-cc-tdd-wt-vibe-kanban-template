@@ -145,8 +145,13 @@ is_positive_amount() {
 
 # In CI mode, report every missing or invalid setting and return 1. There are
 # no defaults: a CI run states its tools and limits or does not start.
+# Outside it, refuse a run cost limit, which would have no effect.
 ralph_ci_check() {
-  ralph_ci_mode || return 0
+  if ! ralph_ci_mode; then
+    [ -z "${RALPH_RUN_COST_LIMIT:-}" ] && return 0
+    log_error "RALPH_RUN_COST_LIMIT only works with RALPH_CI_MODE"
+    return 1
+  fi
 
   local failed=0 name
   for name in RALPH_CI_TOOLS RALPH_CI_ALLOWED_TOOLS; do
@@ -161,6 +166,10 @@ ralph_ci_check() {
   fi
   if ! is_positive_amount "${RALPH_COST_LIMIT:-}"; then
     log_error "RALPH_CI_MODE needs RALPH_COST_LIMIT, a positive USD amount per call (got: '${RALPH_COST_LIMIT:-}')"
+    failed=1
+  fi
+  if ! is_positive_amount "${RALPH_RUN_COST_LIMIT:-}"; then
+    log_error "RALPH_CI_MODE needs RALPH_RUN_COST_LIMIT, a positive USD amount per run (got: '${RALPH_RUN_COST_LIMIT:-}')"
     failed=1
   fi
   if [ "${COMPOUND_WRITEBACK_ENABLED:-false}" != "false" ]; then

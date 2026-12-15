@@ -713,6 +713,7 @@ cleanup_on_error() {
 # Main orchestration
 main() {
     ralph_refuse_ci_mode "parallel_ralph.sh" || exit 1
+    ralph_ci_check || exit 1
 
     # Parse CLI arguments (or use config defaults)
     local N_WT=${1:-$RALPH_PARALLEL_N_WT}  # CLI arg or config default (1-10)

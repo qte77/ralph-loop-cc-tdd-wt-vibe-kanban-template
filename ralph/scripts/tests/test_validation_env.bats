@@ -28,6 +28,8 @@ STUB
 
     # shellcheck source=ralph/scripts/lib/common.sh
     source ralph/scripts/lib/common.sh
+    # shellcheck source=ralph/scripts/lib/run_cost.sh
+    source ralph/scripts/lib/run_cost.sh
     local fn func_src
     for fn in build_claude_args run_quality_checks fix_validation_errors; do
         func_src=$(sed -n "/^${fn}() {/,/^}/p" ralph/scripts/ralph.sh)

@@ -28,6 +28,8 @@ STUB
 
     # shellcheck source=ralph/scripts/lib/common.sh
     source ralph/scripts/lib/common.sh
+    # shellcheck source=ralph/scripts/lib/run_cost.sh
+    source ralph/scripts/lib/run_cost.sh
     for fn in build_claude_args execute_story fix_validation_errors compress_progress; do
         func_src=$(sed -n "/^${fn}() {/,/^}/p" ralph/scripts/ralph.sh)
         [ -n "$func_src" ] || fail "could not extract $fn from ralph.sh"

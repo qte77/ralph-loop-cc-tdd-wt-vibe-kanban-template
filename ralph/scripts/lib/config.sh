@@ -59,10 +59,11 @@ RALPH_REQUESTS_ENABLED=${RALPH_REQUESTS_ENABLED:-true}  # Inject ralph/REQUESTS.
 RALPH_DESLOPIFY=${RALPH_DESLOPIFY:-false}  # Append quality-enforcement system prompt to claude calls
 RALPH_COST_LIMIT=${RALPH_COST_LIMIT:-}  # USD cap per `claude -p` call (--max-budget-usd); unset = no cap
 RALPH_PERMISSION_MODE=${RALPH_PERMISSION_MODE:-auto}  # --permission-mode for all claude calls (see claude --help for other choices, e.g. bypassPermissions)
-RALPH_CI_MODE=${RALPH_CI_MODE:-false}  # Unattended CI flag set for ralph.sh; needs the three RALPH_CI_* values below and RALPH_COST_LIMIT
+RALPH_CI_MODE=${RALPH_CI_MODE:-false}  # Unattended CI flag set for ralph.sh; needs the three RALPH_CI_* values below, RALPH_COST_LIMIT and RALPH_RUN_COST_LIMIT
 RALPH_CI_TOOLS=${RALPH_CI_TOOLS:-}  # CI mode: built-in tools that exist, e.g. Bash,Edit,Read (--tools)
 RALPH_CI_ALLOWED_TOOLS=${RALPH_CI_ALLOWED_TOOLS:-}  # CI mode: calls that may run, e.g. Read,Edit,Bash(make validate) (--allowedTools)
 RALPH_CI_MAX_TURNS=${RALPH_CI_MAX_TURNS:-}  # CI mode: agent turns per claude call (--max-turns)
+RALPH_RUN_COST_LIMIT=${RALPH_RUN_COST_LIMIT:-}  # CI mode: USD limit for the whole run; no new claude call starts once it is reached (lib/run_cost.sh)
 
 # =================================================
 # GIT BRANCH CONFIGURATION

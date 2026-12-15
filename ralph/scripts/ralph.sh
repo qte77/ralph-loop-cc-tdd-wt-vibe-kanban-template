@@ -44,6 +44,7 @@ fi
 
 source "$SCRIPT_DIR/lib/vibe.sh"
 source "$SCRIPT_DIR/lib/compound.sh"
+source "$SCRIPT_DIR/lib/run_cost.sh"
 
 # Configuration (import from config.sh with CLI/env overrides)
 MAX_ITERATIONS=${1:-$RALPH_MAX_ITERATIONS}
@@ -252,6 +253,7 @@ compress_progress() {
     completed=$(jq '[.stories[] | select(.status == "passed")] | length' "$PRD_JSON")
     [[ "$completed" -lt 3 ]] && return 0
     [[ $((completed % 3)) -ne 0 ]] && return 0
+    run_cost_exhausted && return 0
 
     log_info "Compressing progress into LEARNINGS.md (${completed} stories completed)..."
 
@@ -274,11 +276,18 @@ COMPRESS_EOF
     # Flags in an array, as in build_claude_args: no word splitting on
     # expansion and no globbing
     local -a claude_args
+    # Reason: the cost is read from this call's output alone, and parallel
+    # workers share RALPH_TMP_DIR
+    local call_log
+    call_log=$(mktemp)
     claude_ci_flags
     read -ra claude_args <<< "$(claude_permission_flags) $(claude_budget_flags)"
     claude_args+=("${CLAUDE_CI_FLAGS[@]}")
     echo "$compress_prompt" | claude -p --model haiku "${claude_args[@]}" \
-        >> "$RALPH_TMP_DIR/compress_progress.log" 2>&1 || true
+        > "$call_log" 2>&1 || true
+    cat "$call_log" >> "$RALPH_TMP_DIR/compress_progress.log" || true
+    run_cost_add "$call_log"
+    rm -f "$call_log"
 }
 
 # Build extra claude CLI flags from config (RALPH_DESLOPIFY, RALPH_COST_LIMIT)
@@ -403,10 +412,12 @@ execute_story() {
     build_claude_args
     log_info "Running Claude Code with story context..."
     if claude -p --model "$model" --session-id "$STORY_SESSION_ID" "${CLAUDE_ARGS[@]}" < "$iteration_prompt" 2>&1 | tee "$RALPH_TMP_DIR/execute_${story_id}.log"; then
+        run_cost_add "$RALPH_TMP_DIR/execute_${story_id}.log"
         log_info "Execution log saved: $RALPH_TMP_DIR/execute_${story_id}.log"
         rm "$iteration_prompt"
         return 0
     else
+        run_cost_add "$RALPH_TMP_DIR/execute_${story_id}.log"
         log_error "Execution failed, log saved: $RALPH_TMP_DIR/execute_${story_id}.log"
         rm "$iteration_prompt"
         return 1
@@ -457,6 +468,7 @@ fix_validation_errors() {
 
     local attempt=1
     while [ $attempt -le $max_attempts ]; do
+        run_cost_exhausted && return 1
         log_info "Fix attempt $attempt/$max_attempts"
 
         # Model selection: explicit override or smart fix routing
@@ -499,6 +511,7 @@ fix_validation_errors() {
         adapter_env_setup
         build_claude_args
         if timeout "$FIX_TIMEOUT" claude -p --model "$model" "${CLAUDE_ARGS[@]}" < "$fix_prompt" 2>&1 | tee "$RALPH_TMP_DIR/fix_${story_id}_${attempt}.log"; then
+            run_cost_add "$RALPH_TMP_DIR/fix_${story_id}_${attempt}.log"
             log_info "Fix attempt log saved: $RALPH_TMP_DIR/fix_${story_id}_${attempt}.log"
             rm "$fix_prompt"
 
@@ -534,6 +547,7 @@ fix_validation_errors() {
                 fi
             fi
         else
+            run_cost_add "$RALPH_TMP_DIR/fix_${story_id}_${attempt}.log"
             log_error "Fix execution failed, log saved: $RALPH_TMP_DIR/fix_${story_id}_${attempt}.log"
             rm "$fix_prompt"
             return 1
@@ -658,6 +672,7 @@ main() {
 
     validate_environment
     init_log_dir
+    run_cost_init
 
     local iteration=0
     # Track attempts per story (associative array)
@@ -675,6 +690,9 @@ main() {
             log_info "<promise>COMPLETE</promise>"
             break
         fi
+
+        # CI mode: stories are left, but the run's cost limit is reached
+        run_cost_exhausted && break
 
         local details=$(get_story_details "$story_id")
         local title=$(echo "$details" | cut -d'|' -f1)

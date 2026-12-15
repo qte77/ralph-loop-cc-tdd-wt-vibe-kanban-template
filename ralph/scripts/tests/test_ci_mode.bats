@@ -27,6 +27,8 @@ STUB
 
     # shellcheck source=ralph/scripts/lib/common.sh
     source ralph/scripts/lib/common.sh
+    # shellcheck source=ralph/scripts/lib/run_cost.sh
+    source ralph/scripts/lib/run_cost.sh
     log_error() { echo "ERROR: $*"; }
 }
 
@@ -112,6 +114,7 @@ assert_ci_call() {
     load_from_ralph compress_progress
     log_info() { :; }
     RALPH_TMP_DIR="$BATS_TEST_TMP_DIR"
+    run_cost_init
     PRD_JSON="$BATS_TEST_TMP_DIR/prd.json"
     PROGRESS_FILE="$BATS_TEST_TMP_DIR/progress.txt"
     RALPH_LEARNINGS_FILE="$BATS_TEST_TMP_DIR/LEARNINGS.md"
@@ -144,7 +147,7 @@ assert_ci_call() {
     run ralph_ci_check
     [ "$status" -ne 0 ]
     local name
-    for name in RALPH_CI_TOOLS RALPH_CI_ALLOWED_TOOLS RALPH_CI_MAX_TURNS RALPH_COST_LIMIT; do
+    for name in RALPH_CI_TOOLS RALPH_CI_ALLOWED_TOOLS RALPH_CI_MAX_TURNS RALPH_COST_LIMIT RALPH_RUN_COST_LIMIT; do
         [[ "$output" == *"$name"* ]] || fail "$name not reported in: $output"
     done
 }
