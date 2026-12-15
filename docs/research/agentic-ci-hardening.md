@@ -462,8 +462,8 @@ out of its own environment and read the cost from the output stream. Those two c
 - The preconditions for PR-triggered workflows in 3.1, before the weekly workflow is turned on.
 - The two-job workflow and the rewritten prompts.
 - Steps in the agent job that install `bubblewrap`, `socat` and `bats`, all before `prepare`. CI mode does not start
-  without the first two. `prepare` runs `make validate`, which fails without `bats` or `shellcheck`; hosted Ubuntu
-  runners have had `shellcheck` preinstalled, so check that on the image in use.
+  without the first two. `prepare` runs `make validate`, which fails without `bats` or `shellcheck`. GitHub's
+  Ubuntu 24.04 image (20261129.29.1, its software list read 2026-12-15) has `shellcheck` and none of the other three.
 - `timeout-minutes` with room for one more validation, the one in `prepare`.
 - The public inputs inside the folder that the PRD call may read. That call has only the Read tool, and
   `--restricted` confines it to its working folder.
