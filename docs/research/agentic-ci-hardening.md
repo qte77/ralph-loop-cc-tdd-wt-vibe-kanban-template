@@ -98,11 +98,9 @@ that, so the first version of this design could never open a PR. Instead:
   summary of the stories run, cost and exit status. Both go up as an artifact with a short `retention-days`.
   The job pushes nothing.
 - Validation needs a scaffold: in a plain checkout of this template `make validate` fails.
-  - The consumer holds a small make file with `validate` and `validate_quick`. The job copies it into the subject
-    as `Makefile.<name>` and names it in `.scaffold`, which is how the template's `Makefile` finds a scaffold. So
-    the two coexist.
-  - Both files are listed in the subject's `.git/info/exclude`, so they stay out of the patch. If the agent adds
-    one anyway, the PR job rejects it by name.
+  - `Makefile.ralph` in this template holds `validate` and `validate_quick` for work on the template itself. The
+    `prepare` step names it in the subject's `.scaffold`, which is how the template's `Makefile` finds a scaffold.
+  - Git ignores `.scaffold`, so it stays out of the patch. The PR job rejects a change to either file by name.
   - The agent can edit that copy and the tests. A green validation is therefore a claim, not proof, and the PR
     text says so.
 
@@ -289,6 +287,7 @@ the CLI did with scripted tool calls, not how a model behaves.
 | User settings with an allow rule, `--restricted` | not applied | hosted, Codespace |
 | `--restricted` with `bypassPermissions` | refused, exit 1 | hosted, Codespace |
 | File outside the project, `--restricted` | Read refused | hosted, Codespace |
+| `--tools Read,Glob,Grep` with `--bare --restricted` | only Read is there, no Glob and no Grep | Codespace |
 | The five deny rules against broad `Bash(git:*)` and `Bash(gh:*)` | all denied | hosted, Codespace |
 | `git push` chained with `&&` or `;`, or in `$(...)`, broad allow | denied | hosted, Codespace |
 | `git -C . push`, broad allow | **ran** | hosted, Codespace |
