@@ -274,15 +274,17 @@ COMPRESS_EOF
     # Flags in an array, as in build_claude_args: no word splitting on
     # expansion and no globbing
     local -a claude_args
+    claude_ci_flags
     read -ra claude_args <<< "$(claude_permission_flags) $(claude_budget_flags)"
+    claude_args+=("${CLAUDE_CI_FLAGS[@]}")
     echo "$compress_prompt" | claude -p --model haiku "${claude_args[@]}" \
         >> "$RALPH_TMP_DIR/compress_progress.log" 2>&1 || true
 }
 
 # Build extra claude CLI flags from config (RALPH_DESLOPIFY, RALPH_COST_LIMIT)
 # Fill the CLAUDE_ARGS array with the flags shared by the story and fix
-# calls: permission mode, the optional RALPH_DESLOPIFY system prompt and the
-# RALPH_COST_LIMIT budget cap.
+# calls: permission mode, the optional RALPH_DESLOPIFY system prompt, the
+# RALPH_COST_LIMIT budget cap and, in CI mode, the claude_ci_flags.
 # Reason: an array keeps each value one argument without eval, so values
 # from the environment are never parsed as shell code and the system prompt
 # is not split into words. read -ra splits on whitespace only (no globbing).
@@ -300,6 +302,8 @@ build_claude_args() {
         read -ra split <<< "$budget_flags"
         CLAUDE_ARGS+=("${split[@]}")
     fi
+    claude_ci_flags
+    CLAUDE_ARGS+=("${CLAUDE_CI_FLAGS[@]}")
 }
 
 # Shared prompt sections appended by both execute_story() and
@@ -640,6 +644,7 @@ check_tdd_commits() {
 # Main loop
 main() {
     log_info "Starting Ralph Loop (max iterations: $MAX_ITERATIONS)"
+    ralph_ci_check || exit 1
 
     # Legacy guard: detect old "passes" boolean schema
     if jq -e '.stories[0] | has("passes")' "$PRD_JSON" &>/dev/null; then

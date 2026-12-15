@@ -12,6 +12,10 @@
 SCAFFOLD := $(shell cat .scaffold 2>/dev/null)
 -include Makefile.$(SCAFFOLD)
 
+# First recipe line of every target that calls claude directly: these calls
+# need skills and prompts, which the CI flag set turns off.
+REFUSE_CI_MODE = case "$${RALPH_CI_MODE:-}" in ""|false) ;; *) echo "make $@ does not run with RALPH_CI_MODE" >&2; exit 1 ;; esac
+
 
 # MARK: scaffold
 
@@ -151,17 +155,21 @@ test_bats:  ## Run BATS tests for Ralph scripts
 	fi
 
 ralph_create_userstory_md:  ## [Optional] Create UserStory.md interactively. No params.
+	$(REFUSE_CI_MODE)
 	echo "Creating UserStory.md through interactive Q&A ..."
 	claude -p '/generating-interactive-userstory-md'
 
 ralph_create_prd_md:  ## [Optional] Generate PRD.md from UserStory.md. No params.
+	$(REFUSE_CI_MODE)
 	echo "Generating PRD.md from UserStory.md ..."
 	claude -p '/generating-prd-md-from-userstory-md'
 
 ralph_create_prd_json:  ## [Optional] Generate prd.json from PRD.md (DRY_RUN=1 for parse-only)
+	$(if $(DRY_RUN),,$(REFUSE_CI_MODE))
 	$(if $(DRY_RUN),python ralph/scripts/generate_prd_json.py --dry-run,echo "Generating prd.json from PRD.md ..." && claude -p '/generating-prd-json-from-prd-md')
 
 ralph_init_loop:  ## Initialize Ralph loop environment. No params.
+	$(REFUSE_CI_MODE)
 	echo "Initializing Ralph loop environment ..."
 	claude -p '/generating-prd-json-from-prd-md'
 	bash ralph/scripts/init.sh

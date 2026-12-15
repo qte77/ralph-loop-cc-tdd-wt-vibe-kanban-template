@@ -92,10 +92,91 @@ log_cc_success() {
 # (RALPH_PERMISSION_MODE, default "auto") plus --permission-prompts none,
 # so anything that would otherwise prompt is denied automatically instead
 # of hanging the unattended loop. Deny rules in .claude/settings.json still
-# apply in every mode and are the backstop for actions the loop must never
-# take; this flag alone is not a security boundary.
+# apply in every permission mode and are the backstop for actions the loop
+# must never take; this flag alone is not a security boundary. CI mode uses
+# dontAsk whatever RALPH_PERMISSION_MODE says, and passes the deny rules
+# itself (claude_ci_flags), because --restricted ignores the settings file.
 claude_permission_flags() {
-  echo "--permission-mode ${RALPH_PERMISSION_MODE:-auto} --permission-prompts none"
+  local mode="${RALPH_PERMISSION_MODE:-auto}"
+  if ralph_ci_mode; then
+    mode="dontAsk"
+  fi
+  echo "--permission-mode $mode --permission-prompts none"
+}
+
+# =================================================
+# CI Mode (docs/research/agentic-ci-hardening.md, 3.3)
+# =================================================
+
+# The deny rules of .claude/settings.json, comma-separated for
+# --disallowedTools. test_ci_mode.bats keeps the two lists equal.
+RALPH_CI_DENY_RULES='Bash(git push:*),Bash(gh pr merge:*),Bash(git reset --hard:*),Bash(git rebase:*),Bash(git commit --amend:*)'
+
+# True when RALPH_CI_MODE holds anything but nothing or "false", so a typo
+# such as "True" or "1" turns the stricter mode on, never off.
+ralph_ci_mode() {
+  [ -n "${RALPH_CI_MODE:-}" ] && [ "$RALPH_CI_MODE" != "false" ]
+}
+
+# Fill the CLAUDE_CI_FLAGS array with the extra flags for a `claude -p` call
+# in CI mode; empty outside it. The permission mode and the budget come from
+# claude_permission_flags and claude_budget_flags.
+# Reason: an array, because the allow-list holds rules with spaces and must
+# reach claude as one argument.
+# shellcheck disable=SC2034  # CLAUDE_CI_FLAGS is read by the callers in ralph.sh
+claude_ci_flags() {
+  CLAUDE_CI_FLAGS=()
+  if ralph_ci_mode; then
+    CLAUDE_CI_FLAGS=(
+      --bare --restricted
+      --tools "$RALPH_CI_TOOLS"
+      --allowedTools "$RALPH_CI_ALLOWED_TOOLS"
+      --disallowedTools "$RALPH_CI_DENY_RULES"
+      --max-turns "$RALPH_CI_MAX_TURNS"
+      --output-format json
+    )
+  fi
+}
+
+# True for a plain positive decimal such as 2 or 0.50
+is_positive_amount() {
+  [[ "$1" =~ ^[0-9]+(\.[0-9]+)?$ && "$1" =~ [1-9] ]]
+}
+
+# In CI mode, report every missing or invalid setting and return 1. There are
+# no defaults: a CI run states its tools and limits or does not start.
+ralph_ci_check() {
+  ralph_ci_mode || return 0
+
+  local failed=0 name
+  for name in RALPH_CI_TOOLS RALPH_CI_ALLOWED_TOOLS; do
+    if [ -z "${!name:-}" ]; then
+      log_error "RALPH_CI_MODE needs $name (comma-separated)"
+      failed=1
+    fi
+  done
+  if [[ ! "${RALPH_CI_MAX_TURNS:-}" =~ ^[1-9][0-9]*$ ]]; then
+    log_error "RALPH_CI_MODE needs RALPH_CI_MAX_TURNS, a positive whole number (got: '${RALPH_CI_MAX_TURNS:-}')"
+    failed=1
+  fi
+  if ! is_positive_amount "${RALPH_COST_LIMIT:-}"; then
+    log_error "RALPH_CI_MODE needs RALPH_COST_LIMIT, a positive USD amount per call (got: '${RALPH_COST_LIMIT:-}')"
+    failed=1
+  fi
+  if [ "${COMPOUND_WRITEBACK_ENABLED:-false}" != "false" ]; then
+    log_error "RALPH_CI_MODE does not allow COMPOUND_WRITEBACK_ENABLED"
+    failed=1
+  fi
+  return "$failed"
+}
+
+# Return 1 in CI mode, for entry points that have no CI flag set.
+# Usage: ralph_refuse_ci_mode "parallel_ralph.sh" || exit 1
+ralph_refuse_ci_mode() {
+  if ralph_ci_mode; then
+    log_error "$1 does not run with RALPH_CI_MODE; call ralph/scripts/ralph.sh directly"
+    return 1
+  fi
 }
 
 # =================================================
