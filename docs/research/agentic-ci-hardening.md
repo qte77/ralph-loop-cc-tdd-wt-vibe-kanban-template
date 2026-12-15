@@ -60,7 +60,7 @@ Checked on 2026-12-14 against this template at `113a921` and both consumers' `ma
 
 This follows the two-job shape of paperverse's `sync-real-feed.yml` (estate row S4o). That workflow mints an
 App token only as an opt-in and otherwise falls back to `github.token`. This design uses `GITHUB_TOKEN` on
-purpose (see "Token and approval gate" below).
+purpose (see "Token and run approval" below).
 
 **Agent job**:
 
@@ -101,32 +101,49 @@ purpose (see "Token and approval gate" below).
   the index that was just checked.
   - GitHub's docs say such commits are "automatically signed by GitHub if supported". Whether that covers
     this token is not stated, so it stays a test. A `git push` from the job would be unsigned.
-  - The mutation's input has a path and contents per file, and no mode field. That is one more reason to
-    reject anything but `100644`.
+  - The mutation's input has a path and contents per file, and no mode field (`FileAddition` in GitHub's
+    GraphQL schema, queried 2026-12-15). That is one more reason to reject anything but `100644`.
 - The branch name is built from the run ID only.
 - Agent text (the learnings diff and the JSON summary) is untrusted in the PR body too: cap its length, put it
   in a code fence longer than any backtick run in it, and neutralise closing keywords and @mentions.
 - Agent text reaches shell steps only through files and `env:`, never through `${{ }}`.
 - The PR body says the PR is agent-generated and needs a tier 3 review. No auto-merge.
 
-**Token and approval gate.** The PR job uses `GITHUB_TOKEN`, not an App token, to keep a human before any
-agent-written code runs in a PR workflow.
+**PR-triggered workflows: preconditions.** A PR workflow can run agent-written code: `src/` and `tests/` through
+a test run, and more through tool config (3.5). These hold in every consumer before the weekly workflow is
+turned on, whichever token opens the PR:
+
+- Every workflow that a pull request triggers has no secrets, and `cache-mode: read` or `none`.
+- Its token is read-only, or each write scope has a stated reason.
+- Adding a workflow that runs tests on `pull_request` is a tier 3 change.
+
+On 2026-12-15 each consumer has one such workflow, the Markdown and link lint. It passes no secrets. Its
+token has `contents: read` and `issues: write`; the lint jobs run with `contents: read`, and only the
+reusable workflow's notify job gets `issues: write`. It sets no `cache-mode`, so that key is to be added.
+
+**Token and run approval.** The PR job uses `GITHUB_TOKEN`, not an App token. That delays the PR's workflow
+runs. It does not prove that a human looked, and the design does not rely on it.
 
 - GitHub creates the `pull_request` runs of a PR that `GITHUB_TOKEN` opens or updates in an
   approval-required state. A user with write access starts them. They are not skipped.
-- So the reviewer reads the diff first and approves the runs second. `src/` and `tests/` are agent-written,
-  and a PR workflow that runs the tests runs that code.
-- An App token would start those runs at once, with no human before them.
-- Closing and reopening the PR as a user skips the approval too. Seen once, on 2026-12-15, on
-  `claude-code-plugins` PR 349: the bot PR's runs were `action_required`, and the reopen started new runs at
-  once. So do not reopen an agent PR before reading its diff.
-- If a consumer later moves to an App token, this gate is gone. These become preconditions first:
-  - every PR-triggered workflow has no secrets, a read-only token, and `cache-mode: read` or `none`;
-  - the App is installed on that one repository, with contents and pull-requests write only. Leave out the
-    separate "Workflows" permission, which GitHub's docs tell an App to request for editing
-    `.github/workflows`. That GitHub refuses such an edit without it is unverified here.
-- `GITHUB_TOKEN` can open a PR only where the repository allows Actions to create pull requests. On
-  2026-12-15 that setting is on in `research-ralphy` and off in `learnings-ralphy` (owner action, section 4).
+- The delay appears to follow the credential that caused the event, not the PR's author or content:
+  - Seen once, on 2026-12-15, on `claude-code-plugins` PR 349: the bot PR's runs were `action_required`, and
+    closing and reopening it with a user credential started new runs at once.
+  - Inferred, not tested: a push to the PR branch or a branch update with a user credential does the same,
+    and such a credential can also approve the waiting runs.
+- An agent session that holds the owner's credential counts as that user. The delay separates the workflow
+  token from every other credential, not an agent from a human.
+- **Rule for agent sessions:** no reopen, branch update, push or run approval on an agent-written PR before its
+  tier 3 review is recorded. "Agent-written" means a PR that the weekly workflow opened. Release bump PRs are
+  not agent-written code, so the rule does not cover them.
+- An App token would start the runs at once. If a consumer later moves to one, install the App on that one
+  repository, with contents and pull-requests write only. Leave out the separate "Workflows" permission,
+  which GitHub's docs tell an App to request for editing `.github/workflows`. That GitHub refuses such an
+  edit without it is unverified here.
+- `GITHUB_TOKEN` can open a PR only where the repository allows Actions to create and approve pull requests.
+  On 2026-12-15 that setting is on in `research-ralphy` and off in `learnings-ralphy` (owner action,
+  section 4). The same setting lets a workflow token approve PRs, so an approval count is not proof of a human
+  review where it is on.
 
 **Depends on S4o (unverified):** the signed-commit path is proven only after the first scheduled
 paperverse run on 2026-12-16. Until then, treat signing here as unverified.
@@ -217,15 +234,21 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
   - Each consumer can narrow this list.
   - Always rejected, and a reject beats an allow:
     - By name, at any depth: a path is rejected if any of its components matches, without regard to case.
-      - Agent instructions and settings: `.claude`, `.agents`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md`,
-        `CLAUDE.local.md`. A nested one, such as `docs/CLAUDE.md`, would instruct later dev sessions.
-      - Git and review: `.github`, `.gitmodules`, `.gitattributes`. A nested `.gitattributes` can hide a
-        diff from the reviewer (`-diff`, `linguist-generated`).
-      - Build: `Makefile*`, lockfiles and dependency manifests.
+      - Any component that starts with a dot. That covers agent settings (`.claude`, `.mcp.json`), git and
+        review files (`.github`, `.gitattributes`, which can hide a diff from the reviewer) and tool config.
+        Tool config can be code: `docs/.markdownlint-cli2.cjs` runs when markdownlint-cli2 lints `docs/`
+        (tested with v0.24.2), and a `.jsonc` there can load a custom rule file.
+      - Agent instructions: `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`. A nested one, such as
+        `docs/CLAUDE.md`, would instruct later dev sessions.
+      - Build: `Makefile*`, `package.json`, `package-lock.json`, `pyproject.toml`, `uv.lock` and
+        `requirements*.txt`. Each consumer adds the manifests and lockfiles of any other tool it uses.
+      - Each consumer also lists the config files without a leading dot that its PR tools load from
+        subdirectories.
     - By path: `config/`, the `ralph` submodule and `ralph/REQUESTS.md`.
   - Not rejected: `conftest.py` and any other file a test run loads by itself. A TDD loop has to write
-    tests, so this is accepted: those files run when someone runs the tests. The approval gate (3.1) and the
-    tier 3 review come before that.
+    tests, so this is accepted: those files run when someone, or a PR workflow, runs the tests. In a PR
+    workflow the preconditions in 3.1 bound what they can reach. Do not run them locally before the tier 3
+    review is recorded.
 
 ### 3.6 Key, spend and cost
 
@@ -238,7 +261,8 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
     - Admin bypass off. GitHub's default lets administrators bypass the rules.
     - Self-review stays allowed. The owner is the only reviewer and also dispatches, so "Prevent
       self-review" would block every run. The approval is then a deliberate second step by the same person,
-      not a second pair of eyes.
+      not a second pair of eyes. It is no control against a session that holds the owner's credential, which
+      can presumably approve the deployment too (not tested).
   - With the reviewer removed (the unattended option below), the branch rule is the only setting left. Any
     workflow merged to the default branch could then read the key, so workflow changes need a tier 3 review.
 - **Cost bounds** (vendor docs):
@@ -280,6 +304,7 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
 
 **Each consumer:**
 
+- The preconditions for PR-triggered workflows in 3.1, before the weekly workflow is turned on.
 - The two-job workflow and the rewritten prompts.
 - Dependabot `gitsubmodule` updates.
 - A submodule bump to a commit that has the changes above.
@@ -288,10 +313,11 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
 
 - A dedicated Console workspace and key with a spend limit.
 - The environment with the secret and the settings in 3.6.
-- "Allow GitHub Actions to create and approve pull requests" in `learnings-ralphy`, where it is off.
+- "Allow GitHub Actions to create and approve pull requests" in `learnings-ralphy`, where it is off. It also
+  lets a workflow token approve PRs (3.1).
 - The schedule decision.
-- An App only if the signing test fails with `GITHUB_TOKEN`. That drops the approval gate, so the
-  preconditions in 3.1 apply first.
+- An App only if the signing test fails with `GITHUB_TOKEN`, installed as 3.1 says. The PR's runs then start
+  at once.
 
 ## 5. Residual risk for the owner to accept
 
@@ -320,6 +346,8 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
   environments, secure use, storing artifacts, repository Actions settings, GitHub App permissions, and the
   GraphQL `createCommitOnBranch` and `FileChanges` entries.
 - **Not verified here:**
+  - that a push, a branch update or a run approval with a user credential ends the delay as the one observed
+    reopen did, and that such a credential can approve a waiting environment deployment (3.1, 3.6);
   - that `--setting-sources user` keeps `.claude/settings.local.json` out in practice (3.3, test planned);
   - whether a `createCommitOnBranch` commit made with `GITHUB_TOKEN` is signed (3.1, the S4o path);
   - whether GitHub refuses a workflow edit from an App without the "Workflows" permission (3.1);
