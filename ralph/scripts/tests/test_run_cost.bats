@@ -4,7 +4,7 @@
 # A call whose cost cannot be read must stop the run, never count as free.
 #
 # Run from project root: bats ralph/scripts/tests/test_run_cost.bats
-# shellcheck disable=SC2034,SC2317  # settings and stubs are used by the functions extracted from ralph.sh
+# shellcheck disable=SC2034,SC2317,SC2089,SC2090  # settings and stubs are used by the functions extracted from ralph.sh; the stub output is JSON, its quotes are meant literally
 load test_helper/fail
 
 setup() {
@@ -16,12 +16,14 @@ setup() {
     # Prints STUB_OUTPUT as the call's output and exits with STUB_RC
     cat > "$BATS_TEST_TMP_DIR/bin/claude" <<'STUB'
 #!/usr/bin/env bash
-echo call >> "$CALLS_FILE"
+echo "call scrub=$CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" >> "$CALLS_FILE"
 cat > /dev/null
 printf '%s\n' "$STUB_OUTPUT"
 exit "${STUB_RC:-0}"
 STUB
-    chmod +x "$BATS_TEST_TMP_DIR/bin/claude"
+    # The sandbox programs that ralph_ci_check tries; both work unless a test breaks them
+    printf '#!/bin/sh\nexit 0\n' | tee "$BATS_TEST_TMP_DIR/bin/bwrap" > "$BATS_TEST_TMP_DIR/bin/socat"
+    chmod +x "$BATS_TEST_TMP_DIR"/bin/*
     export PATH="$BATS_TEST_TMP_DIR/bin:$PATH"
 
     export RALPH_CI_MODE=true
@@ -31,7 +33,8 @@ STUB
     export RALPH_COST_LIMIT=5
     export RALPH_RUN_COST_LIMIT=10
     export RALPH_TMP_DIR="$BATS_TEST_TMP_DIR/ralph-tmp"
-    unset RALPH_MODEL RALPH_PERMISSION_MODE RALPH_DESLOPIFY COMPOUND_WRITEBACK_ENABLED RALPH_DRY_RUN
+    unset RALPH_MODEL RALPH_PERMISSION_MODE RALPH_DESLOPIFY COMPOUND_WRITEBACK_ENABLED RALPH_DRY_RUN \
+        CLAUDE_CODE_SUBPROCESS_ENV_SCRUB
 
     # shellcheck source=ralph/scripts/lib/common.sh
     source ralph/scripts/lib/common.sh
@@ -167,7 +170,7 @@ make_loop_repo() {
     local repo="$BATS_TEST_TMP_DIR/repo"
     mkdir -p "$repo"
     cp -r ralph Makefile "$repo/"
-    cd "$repo"
+    cd "$repo" || return 1
     export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
     export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
     export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
@@ -187,6 +190,7 @@ make_loop_repo() {
     run bash ralph/scripts/ralph.sh 25
     [ "$status" -eq 0 ] || fail "$output"
     [ "$(claude_calls)" = "3" ] || fail "$(claude_calls) calls: $output"
+    [ "$(sort -u "$CALLS_FILE")" = "call scrub=1" ] || fail "a call ran without the env scrub"
     [ "$(cost_field .spent_usd)" = "12" ]
     [ "$(cost_field .stop_reason)" = "limit reached" ]
     [[ "$output" != *"<promise>COMPLETE</promise>"* ]]

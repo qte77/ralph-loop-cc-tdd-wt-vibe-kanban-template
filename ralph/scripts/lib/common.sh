@@ -143,9 +143,20 @@ is_positive_amount() {
   [[ "$1" =~ ^[0-9]+(\.[0-9]+)?$ && "$1" =~ [1-9] ]]
 }
 
+# True when the programs of Claude Code's Linux sandbox are there and bwrap can
+# make the namespaces. An approximation: claude itself decides at its first call.
+_ralph_ci_sandbox_works() {
+  command -v socat &>/dev/null &&
+    bwrap --ro-bind / / --unshare-user --unshare-pid --unshare-net --proc /proc --dev /dev true &>/dev/null
+}
+
 # In CI mode, report every missing or invalid setting and return 1. There are
 # no defaults: a CI run states its tools and limits or does not start.
-# Outside it, refuse a run cost limit, which would have no effect.
+# Also turns on CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, which keeps the API key out of
+# the agent's Bash calls, so call this in the shell that starts claude. The scrub
+# runs Bash in a sandbox; where that cannot start, claude denies every Bash call
+# and the loop would only spend money, so the run is refused.
+# Outside CI mode, refuse a run cost limit, which would have no effect.
 ralph_ci_check() {
   if ! ralph_ci_mode; then
     [ -z "${RALPH_RUN_COST_LIMIT:-}" ] && return 0
@@ -176,6 +187,11 @@ ralph_ci_check() {
     log_error "RALPH_CI_MODE does not allow COMPOUND_WRITEBACK_ENABLED"
     failed=1
   fi
+  if ! _ralph_ci_sandbox_works; then
+    log_error "RALPH_CI_MODE needs a working Claude Code sandbox: install bubblewrap and socat, on a system where bwrap may create user namespaces"
+    failed=1
+  fi
+  export CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
   return "$failed"
 }
 

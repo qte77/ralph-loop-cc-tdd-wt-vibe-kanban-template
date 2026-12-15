@@ -19,11 +19,13 @@ setup() {
 printf '%s\n' "$@" > "$ARGS_FILE"
 cat > /dev/null
 STUB
-    chmod +x "$BATS_TEST_TMP_DIR/bin/claude"
+    # The sandbox programs that ralph_ci_check tries; both work unless a test breaks them
+    printf '#!/bin/sh\nexit 0\n' | tee "$BATS_TEST_TMP_DIR/bin/bwrap" > "$BATS_TEST_TMP_DIR/bin/socat"
+    chmod +x "$BATS_TEST_TMP_DIR"/bin/*
     export PATH="$BATS_TEST_TMP_DIR/bin:$PATH"
     unset RALPH_CI_MODE RALPH_CI_TOOLS RALPH_CI_ALLOWED_TOOLS RALPH_CI_MAX_TURNS \
         RALPH_COST_LIMIT RALPH_RUN_COST_LIMIT RALPH_PERMISSION_MODE RALPH_MODEL RALPH_DESLOPIFY \
-        COMPOUND_WRITEBACK_ENABLED
+        COMPOUND_WRITEBACK_ENABLED CLAUDE_CODE_SUBPROCESS_ENV_SCRUB
 
     # shellcheck source=ralph/scripts/lib/common.sh
     source ralph/scripts/lib/common.sh
@@ -179,6 +181,36 @@ assert_ci_call() {
     run ralph_ci_check
     [ "$status" -ne 0 ]
     [[ "$output" == *COMPOUND_WRITEBACK_ENABLED* ]]
+}
+
+@test "ralph_ci_check turns the env scrub on in CI mode only" {
+    ralph_ci_check
+    ! printenv CLAUDE_CODE_SUBPROCESS_ENV_SCRUB || fail "set outside CI mode"
+    ci_settings
+    export CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=0
+    ralph_ci_check
+    [ "$(printenv CLAUDE_CODE_SUBPROCESS_ENV_SCRUB)" = "1" ]
+}
+
+@test "ralph_ci_check refuses a runner where the env scrub's sandbox cannot start" {
+    # Reason: with the scrub on and no sandbox, claude denies every Bash call,
+    # so the loop would only spend money.
+    ci_settings
+    printf '#!/bin/sh\nexit 1\n' > "$BATS_TEST_TMP_DIR/bin/bwrap"
+    run ralph_ci_check
+    [ "$status" -ne 0 ] || fail "accepted a bwrap that fails"
+    [[ "$output" == *bubblewrap* && "$output" == *socat* ]] || fail "$output"
+
+    printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMP_DIR/bin/bwrap"
+    local tool
+    for tool in socat bwrap; do
+        mv "$BATS_TEST_TMP_DIR/bin/$tool" "$BATS_TEST_TMP_DIR/$tool"
+        PATH="$BATS_TEST_TMP_DIR/bin" run ralph_ci_check
+        [ "$status" -ne 0 ] || fail "accepted a missing $tool"
+        mv "$BATS_TEST_TMP_DIR/$tool" "$BATS_TEST_TMP_DIR/bin/$tool"
+    done
+    PATH="$BATS_TEST_TMP_DIR/bin" run ralph_ci_check
+    [ "$status" -eq 0 ] || fail "$output"
 }
 
 @test "ralph.sh stops before any claude call when the CI configuration is incomplete" {
