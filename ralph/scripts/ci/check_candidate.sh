@@ -12,13 +12,16 @@ set -euo pipefail
 export LC_ALL=C.UTF-8 # the same verdict whatever the caller's locale is
 
 artifact=$1 subject=$2 base=$3 out=$4
-max_patch=524288 max_summary=65536
+max_patch=262144 max_summary=65536 # bytes
+max_files=50 max_path=200 # so that build_pr_body.sh can name every file without a cut
 allowed=(ralph/scripts/ ralph/docs/templates/ docs/)
 allowed_files=(ralph/LEARNINGS.md)
 denied=(docs/plans/ ralph/scripts/ci/) # beats an allow; lower case, compared without regard to case
 
 reject() { printf 'REJECTED %s\n' "$1" >&2; exit 1; }
-g() { git -C "$subject" -c core.hooksPath=/dev/null -c core.quotePath=true "$@"; }
+g() { git -C "$subject" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.quotePath=true -c diff.ignoreSubmodules=none "$@"; }
+
+rm -f "$out" || reject "tools: rm is missing or cannot remove an old $out"
 
 for t in git grep sed head stat realpath mktemp cp rm; do
   command -v "$t" > /dev/null || reject "tools: $t is missing"
@@ -65,6 +68,7 @@ g apply --index --whitespace=nowarn "$(realpath "$artifact/candidate.patch")" > 
 judge_path() {
   local path=$1 lower=${1,,} ok=false p part
   [[ $path =~ ^[A-Za-z0-9._/-]+$ ]] || { echo characters; return; }
+  [ "${#path}" -le "$max_path" ] || { echo size; return; }
   for p in "${allowed[@]}"; do [[ $path == "$p"* ]] && ok=true; done
   for p in "${allowed_files[@]}"; do [[ $path == "$p" ]] && ok=true; done
   for p in "${denied[@]}"; do [[ $lower == "$p"* ]] && ok=false; done
@@ -73,8 +77,8 @@ judge_path() {
   IFS=/ read -ra parts <<< "$lower" || { echo name; return; }
   for part in "${parts[@]}"; do
     case $part in
-      .* | agents.md | claude.md | claude.local.md | makefile* | package.json | package-lock.json | \
-        pyproject.toml | uv.lock | requirements*.txt) echo name; return ;;
+      .* | *. | -* | agents.md | claude.md | claude.local.md | makefile* | gnumakefile* | package.json | \
+        package-lock.json | pyproject.toml | uv.lock | requirements*.txt) echo name; return ;;
     esac
   done
 }
@@ -89,7 +93,7 @@ judge_mode() { # old, new
 g diff --cached --raw -z --no-renames --no-ext-diff "$base" > "$raw" || reject "git: diff --raw failed"
 count=0 bad=0
 while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
-  count=$((count + 1))
+  count=$((count + 1)); [ "$count" -le "$max_files" ] || reject "size: more than $max_files files"
   read -r old new _ <<< "${meta#:}"
   why=$(judge_path "$path"); why=${why:-$(judge_mode "$old" "$new")}
   if [ -n "$why" ]; then bad=$((bad + 1)); printf 'REJECTED %s: %q (%s to %s)\n' "$why" "$path" "$old" "$new" >&2; fi
@@ -105,6 +109,8 @@ n=$(first_line '^-') || reject "binary: the search for binary files failed"
 # 4. The committed patch comes from this index, not from the agent's file
 g diff --cached --full-index --no-renames --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ "$base" > "$raw" ||
   reject "git: diff failed"
+# A short patch can copy a large file many times
+[ "$(stat -c %s "$raw")" -le "$max_patch" ] || reject "size: the written patch"
 
 # Print "file line N" for the added line at line $1 of the checked patch. Counts each hunk's lines, so an
 # added line that looks like a file header is not taken for one.

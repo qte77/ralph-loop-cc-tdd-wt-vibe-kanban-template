@@ -90,6 +90,9 @@ rejected() { # expected reason
 @test "nested AGENTS.md" { mkdir docs/x; echo x > docs/x/AGENTS.md; pack; judge; rejected name; }
 @test "Makefile.x" { echo x > ralph/scripts/Makefile.x; pack; judge; rejected name; }
 @test "makefile in lower case" { echo x > ralph/scripts/makefile; pack; judge; rejected name; }
+@test "GNUmakefile" { echo x > ralph/scripts/GNUmakefile; pack; judge; rejected name; }
+@test "name that ends in a dot" { mkdir docs/plans.; echo x > docs/plans./a.md; pack; judge; rejected name; }
+@test "name that starts with a dash" { echo x > docs/-rf; pack; judge; rejected name; }
 @test "nested package.json" { echo '{}' > docs/package.json; pack; judge; rejected name; }
 @test "requirements-dev.txt" { echo x > docs/requirements-dev.txt; pack; judge; rejected name; }
 @test "a directory with a reserved name" { mkdir docs/CLAUDE.md; echo x > docs/CLAUDE.md/a.md; pack; judge; rejected name; }
@@ -150,6 +153,33 @@ hide() { printf "x$1y\n" >> docs/guide.md; pack; judge; rejected text; }
 @test "oversized patch" { head -c 600000 /dev/zero | tr '\0' 'a' > docs/guide.md; pack; judge; rejected size; }
 @test "oversized summary" { echo 'x=2' > ralph/scripts/lib/a.sh; pack; head -c 70000 /dev/zero > "$A/summary.json"; judge; rejected size; }
 
+# Limits that keep every file name in the PR text and the patch readable
+@test "more than 50 files" {
+  for i in $(seq 1 50); do echo x > "docs/n$i.md"; done; pack; judge; accepted; fresh
+  echo x > docs/n51.md; pack; judge; rejected "size: more than 50 files"
+}
+@test "path of more than 200 characters" {
+  d="docs/$(printf 'a%.0s' $(seq 1 190))"; mkdir "$d"; echo x > "$d/b.md"; [ "$(echo -n "$d/b.md" | wc -c)" -eq 200 ]
+  pack; judge; accepted; fresh
+  mv "$d/b.md" "$d/bb.md"; pack; judge; rejected "size: docs/aaa"
+}
+@test "small patch that copies a large file" {
+  seq 1 20000 > docs/big.md; git add -A; git commit -qm big; BASE=$(git rev-parse HEAD)
+  git -C "$BATS_TEST_TMPDIR/subject" pull -q "$PWD" main
+  for i in 1 2 3; do cp docs/big.md "docs/c$i.md"; done; git add -A
+  git diff --cached --find-copies-harder "$BASE" > "$A/candidate.patch"
+  [ "$(stat -c %s "$A/candidate.patch")" -lt 1000 ]; judge; rejected "size: the written patch"
+}
+
+@test "an old output file does not survive a rejection" {
+  echo x >> Makefile; pack; echo old > "$OUT"; judge; rejected path
+  echo old > "$OUT"; rm "$A/summary.json"; judge; rejected artifact
+}
+@test "submodule settings in the subject do not hide a gitlink" {
+  git -C "$BATS_TEST_TMPDIR/subject" config diff.ignoreSubmodules all
+  git update-index --add --cacheinfo "160000,$BASE,docs/sub"; git diff --cached --binary "$BASE" > "$A/candidate.patch"
+  judge; rejected mode
+}
 @test "subject that is not at the base commit" {
   echo 'x=2' > ralph/scripts/lib/a.sh; pack
   git -C "$BATS_TEST_TMPDIR/subject" commit -q --allow-empty -m moved; judge; rejected base

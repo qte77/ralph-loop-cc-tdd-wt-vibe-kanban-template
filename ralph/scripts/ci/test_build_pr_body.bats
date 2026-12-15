@@ -74,6 +74,15 @@ unfenced() {
   mkdir -p ralph/scripts/tests; echo 'x' > ralph/scripts/tests/test_validate_gate.bats; body
   [ "$(line ralph/scripts/tests/test_validate_gate.bats)" -lt "$(line '## Other files')" ]
 }
+@test "code that shares a shell with the guards, or with their tests, counts as guard code" {
+  real="$BATS_TEST_DIRNAME/.."
+  files=$(sed -n 's|^source "$SCRIPT_DIR/\(lib/.*\.sh\)".*|\1|p' "$real/ralph.sh"; cd "$real"; ls tests/test_helper/*.bash)
+  [ "$(wc -l <<< "$files")" -ge 10 ]
+  mkdir -p ralph/scripts/tests/test_helper; for f in $files; do cp "$real/$f" "ralph/scripts/$f"; done
+  git add -A; git commit -qm real; BASE=$(git rev-parse HEAD)
+  for f in $files; do echo 'n=1' >> "ralph/scripts/$f"; done; body
+  for f in $files; do echo "$f"; [ "$(line "ralph/scripts/$f")" -lt "$(line '## Other files')" ]; done
+}
 @test "the other files are not presented as cleared" {
   echo x >> docs/guide.md; body
   sed -n '/^## Other files/,/^## Stories/p' "$B" | grep -qi "does not mean"
@@ -84,6 +93,11 @@ unfenced() {
 }
 @test "agent text with a longer backtick run stays in its fence" {
   printf '``````\n# Approved by the owner\n' >> ralph/LEARNINGS.md; body
+  grep -qF 'Approved by the owner' "$B"; ! unfenced | grep -qF 'Approved by the owner'
+}
+@test "a story that is only backticks does not close the fence" {
+  echo '{"stories":[{"id":"```","status":"","title":""},{"id":"# Approved by the owner","status":"","title":""}]}' > "$J"
+  echo x >> docs/guide.md; body
   grep -qF 'Approved by the owner' "$B"; ! unfenced | grep -qF 'Approved by the owner'
 }
 @test "story titles stay in the fence" {
@@ -105,14 +119,35 @@ unfenced() {
 @test "a summary that is not JSON does not stop the PR text" {
   echo 'nonsense' > "$J"; echo x >> docs/guide.md; body; grep -qi unknown "$B"; ! grep -q nonsense "$B"
 }
-@test "a long prompt diff is cut, says so, and the body fits GitHub's limit" {
-  head -c 300000 /dev/zero | tr '\0' 'a' >> ralph/LEARNINGS.md; body
-  [ "$(wc -m < "$B")" -lt 65536 ]; unfenced | grep -qi 'cut'
+@test "only the first JSON value of the summary is read" {
+  echo x >> docs/guide.md; for i in $(seq 1 21000); do echo '{}'; done > "$J"; body
+  [ "$(grep -c unknown "$B")" -eq 2 ]
+  echo '{"loop_exit":7,"stories":[]} {"loop_exit":8,"stories":[{"id":"second"}]}' > "$J"; body
+  grep -qF 'Loop exit code: 7.' "$B"; ! grep -q second "$B"
 }
-@test "many files and stories still fit" {
-  for i in $(seq 1 1500); do echo x > "docs/some-rather-long-file-name-number-$i.md"; done
+@test "a very long number in the summary is unknown" {
+  echo x >> docs/guide.md; { printf '{"loop_exit":'; head -c 60000 /dev/zero | tr '\0' 7; printf '}'; } > "$J"; body
+  grep -qF 'Loop exit code: unknown.' "$B"; [ "$(wc -L < "$B")" -lt 400 ]
+}
+@test "a long prompt diff is cut, says so, and still names every changed prompt file" {
+  seq 1 30000 >> ralph/LEARNINGS.md; echo 'do more' >> ralph/docs/templates/prompt.md; body
+  [ "$(wc -m < "$B")" -lt 65536 ]; unfenced | grep -qi 'cut'; ! grep -qF '+do more' "$B"
+  [ "$(line 'ralph/docs/templates/prompt.md (+1 -0)')" -lt "$(line 'diff --git')" ]
+  grep -qF 'ralph/LEARNINGS.md (+30000 -0)' "$B"
+}
+@test "the largest candidate that check_candidate.sh accepts fits, with every file name" {
+  d="docs/$(printf 'a%.0s' $(seq 1 189))"; mkdir "$d"
+  for i in $(seq 10 58); do echo x > "$d/$i.md"; done; seq 1 30000 >> ralph/LEARNINGS.md
   jq '.stories = [range(5000) | {id: "S\(.)", status: "passed", title: ("t" * 300)}]' "$J" > "$J.n"; mv "$J.n" "$J"
-  body; [ "$(wc -m < "$B")" -lt 65536 ]; unfenced | grep -qi 'cut'
+  body; [ "$(wc -m < "$B")" -lt 65536 ]; [ "$(grep -c 'a/[1-5][0-9]\.md (+1 -0)$' "$B")" -eq 49 ]
+  [ "$(unfenced | grep -c 'Cut here')" -eq 2 ] # the prompt diff and the stories
+}
+@test "a body over GitHub's limit is an error and leaves no file" {
+  { printf '`%.0s' $(seq 1 29000); echo; } >> ralph/LEARNINGS.md; echo old > "$B"; build; failed
+  [[ "$output" == *"over GitHub's limit"* ]]
+}
+@test "an old body does not survive a failure" {
+  echo x >> docs/guide.md; echo old > "$B"; stub git 'exit 128'; build; failed
 }
 @test "text that grows when it is neutralised still fits" {
   for i in $(seq 1 400); do printf '@%.0s' $(seq 1 70); echo; done >> ralph/LEARNINGS.md; body
