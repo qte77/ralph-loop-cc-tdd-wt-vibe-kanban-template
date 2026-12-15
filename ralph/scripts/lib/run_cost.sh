@@ -7,8 +7,12 @@
 # interrupted, so a run can cost up to the limit plus one call's
 # RALPH_COST_LIMIT (plus the little that claude itself overshoots).
 #
-# Outside CI mode every function does nothing: calls then print text, not
-# JSON, and ralph_ci_check refuses a RALPH_RUN_COST_LIMIT.
+# The limit guards against runaway cost, not against hostile code: validation
+# runs agent-written code as the same user, outside the sandbox. The hard bound
+# is the spend limit of the API key.
+#
+# Outside CI mode nothing is counted: calls then print text, not JSON, and
+# ralph_ci_check refuses a RALPH_RUN_COST_LIMIT.
 # Requires common.sh.
 
 # Start counting. Call once, after ralph_ci_check.
@@ -21,17 +25,40 @@ run_cost_init() {
   _run_cost_save
 }
 
-# Add the cost of the call whose complete output is in file $1.
+# Run the claude call "$2 ..." with its output on stdout and in the log $1, and
+# return its exit code (needs pipefail). In CI mode, add its cost and give it the
+# key that ralph_ci_hold_key took out of the environment.
+# Reason: the cost comes from the call's own output stream. The log is in a
+# directory that the agent can write to, so it is never read back.
+run_cost_call() {
+  local log="$1" output rc=0
+  shift
+  if ! ralph_ci_mode; then
+    "$@" 2>&1 | tee "$log"
+    return
+  fi
+  output=$(
+    {
+      [ -z "${RALPH_CI_API_KEY:-}" ] || export ANTHROPIC_API_KEY="$RALPH_CI_API_KEY"
+      "$@"
+    } 2>&1 | tee "$log"
+  ) || rc=$?
+  printf '%s\n' "$output"
+  run_cost_add "$output"
+  return "$rc"
+}
+
+# Add the cost of the call whose complete output is $1.
 # Reason: a call that was killed or printed no usable result may have cost
 # anything up to its cap. It counts as the cap and stops the run.
 run_cost_add() {
   ralph_ci_mode || return 0
   local cost
-  cost=$(jq -nRr '[inputs | fromjson? | objects | select(.type == "result") | .total_cost_usd]
+  cost=$(printf '%s\n' "$1" | jq -nRr '[inputs | fromjson? | objects | select(.type == "result") | .total_cost_usd]
     | if length == 1 and (.[0] | type) == "number" and .[0] >= 0 then .[0] else empty end' \
-    "$1" 2>/dev/null) || cost=""
+    2>/dev/null) || cost=""
   if [ -z "$cost" ]; then
-    log_error "No readable cost in $1: counting the per-call cap ($RALPH_COST_LIMIT USD) and stopping the run"
+    log_error "No readable cost in the output of the call: counting the per-call cap ($RALPH_COST_LIMIT USD) and stopping the run"
     cost="$RALPH_COST_LIMIT"
     RUN_COST_STOP_REASON="unreadable cost"
   fi

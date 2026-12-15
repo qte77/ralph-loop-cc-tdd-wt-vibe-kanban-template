@@ -195,6 +195,18 @@ ralph_ci_check() {
   return "$failed"
 }
 
+# In CI mode, move ANTHROPIC_API_KEY out of the environment into a shell variable
+# that is not exported. run_cost_call passes it to claude; git, its hooks, jq and
+# make start without it. No boundary: /proc/<pid>/environ of this shell still
+# shows the key to every process of the same user.
+# shellcheck disable=SC2034  # RALPH_CI_API_KEY is read by run_cost_call
+ralph_ci_hold_key() {
+  ralph_ci_mode || return 0
+  unset RALPH_CI_API_KEY
+  RALPH_CI_API_KEY="${ANTHROPIC_API_KEY:-}"
+  unset ANTHROPIC_API_KEY
+}
+
 # Return 1 in CI mode, for entry points that have no CI flag set.
 # Usage: ralph_refuse_ci_mode "parallel_ralph.sh" || exit 1
 ralph_refuse_ci_mode() {

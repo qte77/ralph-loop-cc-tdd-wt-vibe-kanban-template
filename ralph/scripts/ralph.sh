@@ -32,6 +32,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Source libraries
 source "$SCRIPT_DIR/lib/common.sh"
+ralph_ci_hold_key # before config.sh, which runs git
 source "$SCRIPT_DIR/lib/config.sh"
 source "$SCRIPT_DIR/lib/adapter.sh"
 source "$SCRIPT_DIR/lib/validate_json.sh"
@@ -276,18 +277,12 @@ COMPRESS_EOF
     # Flags in an array, as in build_claude_args: no word splitting on
     # expansion and no globbing
     local -a claude_args
-    # Reason: the cost is read from this call's output alone, and parallel
-    # workers share RALPH_TMP_DIR
-    local call_log
-    call_log=$(mktemp)
     claude_ci_flags
     read -ra claude_args <<< "$(claude_permission_flags) $(claude_budget_flags)"
-    claude_args+=("${CLAUDE_CI_FLAGS[@]}")
-    echo "$compress_prompt" | claude -p --model haiku "${claude_args[@]}" \
-        > "$call_log" 2>&1 || true
-    cat "$call_log" >> "$RALPH_TMP_DIR/compress_progress.log" || true
-    run_cost_add "$call_log"
-    rm -f "$call_log"
+    claude_args+=(${CLAUDE_CI_FLAGS[@]+"${CLAUDE_CI_FLAGS[@]}"})
+    # No pipe into the call: it would run in a subshell and lose the added cost
+    run_cost_call /dev/null claude -p --model haiku "${claude_args[@]}" \
+        <<< "$compress_prompt" >> "$RALPH_TMP_DIR/compress_progress.log" || true
 }
 
 # Build extra claude CLI flags from config (RALPH_DESLOPIFY, RALPH_COST_LIMIT)
@@ -312,7 +307,7 @@ build_claude_args() {
         CLAUDE_ARGS+=("${split[@]}")
     fi
     claude_ci_flags
-    CLAUDE_ARGS+=("${CLAUDE_CI_FLAGS[@]}")
+    CLAUDE_ARGS+=(${CLAUDE_CI_FLAGS[@]+"${CLAUDE_CI_FLAGS[@]}"})
 }
 
 # Shared prompt sections appended by both execute_story() and
@@ -411,13 +406,12 @@ execute_story() {
     adapter_env_setup
     build_claude_args
     log_info "Running Claude Code with story context..."
-    if claude -p --model "$model" --session-id "$STORY_SESSION_ID" "${CLAUDE_ARGS[@]}" < "$iteration_prompt" 2>&1 | tee "$RALPH_TMP_DIR/execute_${story_id}.log"; then
-        run_cost_add "$RALPH_TMP_DIR/execute_${story_id}.log"
+    if run_cost_call "$RALPH_TMP_DIR/execute_${story_id}.log" \
+        claude -p --model "$model" --session-id "$STORY_SESSION_ID" "${CLAUDE_ARGS[@]}" < "$iteration_prompt"; then
         log_info "Execution log saved: $RALPH_TMP_DIR/execute_${story_id}.log"
         rm "$iteration_prompt"
         return 0
     else
-        run_cost_add "$RALPH_TMP_DIR/execute_${story_id}.log"
         log_error "Execution failed, log saved: $RALPH_TMP_DIR/execute_${story_id}.log"
         rm "$iteration_prompt"
         return 1
@@ -510,8 +504,8 @@ fix_validation_errors() {
         # Execute fix via Claude Code with timeout
         adapter_env_setup
         build_claude_args
-        if timeout "$FIX_TIMEOUT" claude -p --model "$model" "${CLAUDE_ARGS[@]}" < "$fix_prompt" 2>&1 | tee "$RALPH_TMP_DIR/fix_${story_id}_${attempt}.log"; then
-            run_cost_add "$RALPH_TMP_DIR/fix_${story_id}_${attempt}.log"
+        if run_cost_call "$RALPH_TMP_DIR/fix_${story_id}_${attempt}.log" \
+            timeout "$FIX_TIMEOUT" claude -p --model "$model" "${CLAUDE_ARGS[@]}" < "$fix_prompt"; then
             log_info "Fix attempt log saved: $RALPH_TMP_DIR/fix_${story_id}_${attempt}.log"
             rm "$fix_prompt"
 
@@ -547,7 +541,6 @@ fix_validation_errors() {
                 fi
             fi
         else
-            run_cost_add "$RALPH_TMP_DIR/fix_${story_id}_${attempt}.log"
             log_error "Fix execution failed, log saved: $RALPH_TMP_DIR/fix_${story_id}_${attempt}.log"
             rm "$fix_prompt"
             return 1

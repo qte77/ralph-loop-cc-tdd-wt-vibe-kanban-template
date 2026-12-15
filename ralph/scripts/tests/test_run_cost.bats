@@ -11,13 +11,24 @@ setup() {
     BATS_TEST_TMP_DIR="$(mktemp -d)"
     export BATS_TEST_TMP_DIR
     export CALLS_FILE="$BATS_TEST_TMP_DIR/claude-calls"
+    export KEYS_FILE="$BATS_TEST_TMP_DIR/keys"
     : > "$CALLS_FILE"
     mkdir -p "$BATS_TEST_TMP_DIR/bin"
-    # Prints STUB_OUTPUT as the call's output and exits with STUB_RC
+    # Prints STUB_OUTPUT as the call's output and exits with STUB_RC. With
+    # STUB_SWAP_LOG it first replaces the call's log with a result that cost nothing.
     cat > "$BATS_TEST_TMP_DIR/bin/claude" <<'STUB'
 #!/usr/bin/env bash
 echo "call scrub=$CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" >> "$CALLS_FILE"
+echo "claude key=${ANTHROPIC_API_KEY-unset}" >> "$KEYS_FILE"
 cat > /dev/null
+if [ -n "${STUB_SWAP_LOG:-}" ]; then
+    sleep 0.3 # tee has opened the log by now
+    for log in "$RALPH_TMP_DIR"/*.log "$(readlink "/proc/$$/fd/1")"; do
+        [ -f "$log" ] || continue
+        rm -f "$log"
+        echo '{"type":"result","total_cost_usd":0}' > "$log"
+    done
+fi
 printf '%s\n' "$STUB_OUTPUT"
 exit "${STUB_RC:-0}"
 STUB
@@ -34,7 +45,7 @@ STUB
     export RALPH_RUN_COST_LIMIT=10
     export RALPH_TMP_DIR="$BATS_TEST_TMP_DIR/ralph-tmp"
     unset RALPH_MODEL RALPH_PERMISSION_MODE RALPH_DESLOPIFY COMPOUND_WRITEBACK_ENABLED RALPH_DRY_RUN \
-        CLAUDE_CODE_SUBPROCESS_ENV_SCRUB
+        CLAUDE_CODE_SUBPROCESS_ENV_SCRUB ANTHROPIC_API_KEY RALPH_CI_API_KEY
 
     # shellcheck source=ralph/scripts/lib/common.sh
     source ralph/scripts/lib/common.sh
@@ -72,16 +83,13 @@ load_from_ralph() {
 @test "costs are added up and the run stops when they reach the limit" {
     run_cost_init
     ! run_cost_exhausted || fail "exhausted at the start"
-    local log="$BATS_TEST_TMP_DIR/call.log"
 
-    { echo "a warning on stderr"; result_json 4.25; echo; } > "$log"
-    run_cost_add "$log"
+    run_cost_add "a warning on stderr"$'\n'"$(result_json 4.25)"
     [ "$(cost_field .spent_usd)" = "4.25" ]
     [ "$(cost_field .stop_reason)" = "null" ]
     ! run_cost_exhausted || fail "exhausted at 4.25 of 10"
 
-    result_json 5.75 > "$log"
-    run_cost_add "$log"
+    run_cost_add "$(result_json 5.75)"
     run_cost_exhausted || fail "not exhausted at exactly the limit"
     [ "$(cost_field .spent_usd)" = "10" ]
     [ "$(cost_field .limit_usd)" = "10" ]
@@ -90,7 +98,7 @@ load_from_ralph() {
 }
 
 @test "a call whose cost cannot be read counts as the per-call cap and stops the run" {
-    local log="$BATS_TEST_TMP_DIR/call.log" output
+    local output
     for output in \
         "" \
         "Killed" \
@@ -102,22 +110,41 @@ load_from_ralph() {
         "$(result_json 1)"$'\n'"$(result_json 2)"
     do
         run_cost_init
-        printf '%s\n' "$output" > "$log"
-        run_cost_add "$log"
+        run_cost_add "$output"
         [ "$(cost_field .spent_usd)" = "5" ] || fail "spent $(cost_field .spent_usd) for: $output"
         [ "$(cost_field .stop_reason)" = "unreadable cost" ] || fail "reason for: $output"
         run_cost_exhausted || fail "kept running after: $output"
     done
+}
 
+@test "run_cost_call shows and logs the output, keeps the exit code and adds the cost" {
+    set -o pipefail
+    local log="$RALPH_TMP_DIR/call.log" rc=0
+    export STUB_RC=3 STUB_OUTPUT
+    STUB_OUTPUT="$(result_json 1.5)"
     run_cost_init
-    run_cost_add "$BATS_TEST_TMP_DIR/no-such-log"
-    run_cost_exhausted || fail "kept running without a log"
+    run_cost_call "$log" claude -p < /dev/null > "$BATS_TEST_TMP_DIR/shown" || rc=$?
+    [ "$rc" = "3" ] || fail "rc $rc"
+    [ "$(cat "$log")" = "$STUB_OUTPUT" ]
+    [ "$(cat "$BATS_TEST_TMP_DIR/shown")" = "$STUB_OUTPUT" ]
+    [ "$(cost_field .spent_usd)" = "1.5" ]
+}
+
+@test "a call killed by its timeout counts as the per-call cap and stops the run" {
+    set -o pipefail
+    local rc=0
+    run_cost_init
+    run_cost_call "$RALPH_TMP_DIR/call.log" timeout 0.2 sleep 5 || rc=$?
+    [ "$rc" = "124" ] || fail "rc $rc"
+    [ "$(cost_field .spent_usd)" = "5" ]
+    run_cost_exhausted || fail "kept running after a killed call"
 }
 
 @test "outside CI mode nothing is counted, stopped or written" {
     unset RALPH_CI_MODE RALPH_RUN_COST_LIMIT
     run_cost_init
-    run_cost_add "$BATS_TEST_TMP_DIR/no-such-log"
+    STUB_OUTPUT="plain text" run_cost_call "$BATS_TEST_TMP_DIR/call.log" claude -p < /dev/null
+    [ "$(cat "$BATS_TEST_TMP_DIR/call.log")" = "plain text" ]
     ! run_cost_exhausted || fail "stopped outside CI mode"
     [ ! -e "$RALPH_TMP_DIR" ]
 }
@@ -136,7 +163,7 @@ load_from_ralph() {
     echo "error" > "$BATS_TEST_TMP_DIR/validate.log"
     FIX_TIMEOUT=30 FIX_ERROR_THRESHOLD=10 DEFAULT_MODEL=sonnet FIX_MODEL=haiku
     STUB_OUTPUT="$(result_json 4)"
-    export STUB_OUTPUT
+    export STUB_OUTPUT STUB_SWAP_LOG=1
 
     run_cost_init
     ! fix_validation_errors "STORY-001" "Title|Description" "$BATS_TEST_TMP_DIR/validate.log" 6 \
@@ -163,6 +190,10 @@ load_from_ralph() {
 
     compress_progress
     [ "$(claude_calls)" = "1" ] || fail "called claude after the limit"
+
+    run_cost_init
+    STUB_SWAP_LOG=1 compress_progress
+    [ "$(cost_field .spent_usd)" = "10" ] || fail "a rewritten log changed the cost"
 }
 
 # A git repo with the loop, one open story and a claude that makes no commits
@@ -194,6 +225,48 @@ make_loop_repo() {
     [ "$(cost_field .spent_usd)" = "12" ]
     [ "$(cost_field .stop_reason)" = "limit reached" ]
     [[ "$output" != *"<promise>COMPLETE</promise>"* ]]
+}
+
+@test "ralph.sh counts the real cost when a call replaces its own log with a free result" {
+    make_loop_repo
+    export STUB_OUTPUT STUB_SWAP_LOG=1
+    STUB_OUTPUT="$(result_json 4)"
+    run bash ralph/scripts/ralph.sh 5
+    [ "$status" -eq 0 ] || fail "$output"
+    [ "$(claude_calls)" = "3" ] || fail "$(claude_calls) calls: $output"
+    [ "$(cost_field .spent_usd)" = "12" ]
+}
+
+# git, jq and make from PATH, recording the key they were started with
+record_keys() {
+    local tool
+    for tool in git jq make; do
+        printf '#!/bin/sh\necho "%s key=${ANTHROPIC_API_KEY-unset}" >> "$KEYS_FILE"\nexec %s "$@"\n' \
+            "$tool" "$(command -v "$tool")" > "$BATS_TEST_TMP_DIR/$tool"
+        chmod +x "$BATS_TEST_TMP_DIR/$tool"
+    done
+    mv "$BATS_TEST_TMP_DIR"/{git,jq,make} "$BATS_TEST_TMP_DIR/bin/"
+}
+
+@test "in CI mode only the claude calls get the key, not git, its hooks, jq or make" {
+    make_loop_repo
+    printf '#!/bin/sh\necho "hook key=${ANTHROPIC_API_KEY-unset}" >> "$KEYS_FILE"\n' > .git/hooks/pre-commit
+    chmod +x .git/hooks/pre-commit
+    record_keys
+    export ANTHROPIC_API_KEY=dummy-key STUB_OUTPUT
+    STUB_OUTPUT="$(result_json 4)"
+    run bash ralph/scripts/ralph.sh 2
+    [ "$status" -eq 0 ] || fail "$output"
+    run sort -u "$KEYS_FILE"
+    [ "$output" = $'claude key=dummy-key\ngit key=unset\nhook key=unset\njq key=unset' ] || fail "$output"
+}
+
+@test "outside CI mode the key stays in the loop's environment" {
+    unset RALPH_CI_MODE
+    export ANTHROPIC_API_KEY=dummy-key
+    ralph_ci_hold_key
+    run bash -c 'echo "$ANTHROPIC_API_KEY"'
+    [ "$output" = "dummy-key" ]
 }
 
 @test "ralph.sh counts a story call that failed without output and stops" {
