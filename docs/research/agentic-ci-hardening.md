@@ -439,6 +439,9 @@ out of its own environment and read the cost from the output stream. Those two c
    - `pack` runs after agent-made code has run, so its output is untrusted. The PR job decides.
    - The artifact holds committed work only. That includes commits of a story that failed; the PR text shows each
      story's status.
+   - Tested with bats, and once from `prepare` to `check_candidate.sh` on 2026-12-15: the real CLI against a fake
+     API with a dummy key, and a stand-in for `bwrap` that isolates nothing. Not tested: the job inside the real
+     sandbox, against the real API, or on a hosted runner.
 9. `Makefile.ralph`, the `validate` recipe for work on this template itself. It covers the shell scripts and their
    bats suites, not the Python tests.
 
