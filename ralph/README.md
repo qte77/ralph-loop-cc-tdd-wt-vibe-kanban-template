@@ -234,7 +234,8 @@ ralph/
     ├── stop.sh                # Stop running loops
     ├── vibe.sh                # Vibe Kanban management
     ├── watch.sh               # Live log monitoring
-    ├── ci/                    # PR job of the consumers' CI workflow, with its tests
+    ├── ci/                    # The two jobs of the consumers' CI workflow, with their tests
+    │   ├── agent_job.sh           # Agent job: prepare, prd, plan, loop, pack
     │   ├── check_candidate.sh     # Judge an agent-made patch, write a checked one
     │   └── build_pr_body.sh       # Write the PR text for a checked patch
     └── lib/
@@ -781,11 +782,21 @@ the two packages is enough.
   targets that run a slash skill, because `--bare` loads no skills. Call
   `ralph.sh` directly.
 - **No story timeout:** set a timeout on the CI job.
+- **Output:** what `claude` writes appears only after each call has ended.
+- **No tracing:** never run CI mode with `bash -x` or `set -x`. The trace prints
+  the key.
 
 The flags and the scrub are hygiene, not a boundary. `ralph.sh` runs
 `make validate` outside the sandbox, so code that the agent wrote can read the key
 there from the environment of other processes, and the network is open. The CI job has to be the boundary: no write token,
 no other secret, and a key with its own spend limit.
+
+For an unattended run on this template itself, `ralph/scripts/ci/agent_job.sh`
+wraps the loop in five workflow steps, from a fresh checkout to the patch that the
+PR job judges. Its header lists the steps and settings. It splits the run limit
+into two fixed parts, `RALPH_CI_PRD_COST_LIMIT` for the call that writes the PRD and
+`RALPH_CI_LOOP_COST_LIMIT` for the loop. Each part can be overshot as described
+under run cost, so the total can pass `RALPH_RUN_COST_LIMIT`.
 
 ## Known Failure Modes
 
