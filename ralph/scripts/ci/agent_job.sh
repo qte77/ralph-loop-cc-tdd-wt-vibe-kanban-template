@@ -8,7 +8,7 @@
 #   agent_job.sh loop SUBJECT ITERATIONS             run ralph.sh in SUBJECT            (needs the key)
 #   agent_job.sh pack SUBJECT OUT_DIR                write candidate.patch and summary.json
 #
-# One loop per job: after it, prd and loop refuse to run with the same state folder. This guards against a
+# One loop per job: after it, prd, plan and loop refuse to run with the same state folder. This guards against a
 # workflow mistake, not against the agent, whose code can write that folder.
 #
 # The scripts run from this checkout, the agent works on SUBJECT, a second one. READ_DIR is all that the PRD
@@ -50,9 +50,11 @@ check_settings() {
     die "RALPH_CI_PRD_COST_LIMIT plus RALPH_CI_LOOP_COST_LIMIT is more than RALPH_RUN_COST_LIMIT"
 }
 
-# The loop runs agent-made code. A later step with the key would load files that this code left behind.
-refuse_after_loop() {
+# prd, plan and loop need a subject that passed prepare and in which no loop has run. The loop runs agent-made
+# code, and a later step would run files that this code left behind, some of them next to the key.
+check_state() {
   [ ! -e "$state/loop_started" ] || die "$step: a loop has run with this state folder; start again in a new job"
+  [ -s "$state/base" ] || die "$step: there is no prepared subject"
 }
 
 prepare() {
@@ -60,7 +62,7 @@ prepare() {
   refuse_key
   check_settings
   [ ! -e "$subject" ] || die "prepare: $subject exists"
-  rm -f "$state/base"
+  rm -f "$state/base" "$state/ready"
   git clone -q --no-local "$RUNNER" "$subject"
   git -C "$subject" switch -q -C ralph/ci-run "$(git -C "$RUNNER" rev-parse HEAD)"
   git -C "$subject" remote remove origin
@@ -84,8 +86,7 @@ prepare() {
 prd() {
   local read_dir=$1 prompt=$2 output="$state/prd/output.json" text
   local -a args
-  [ -s "$state/base" ] || die "prd: there is no prepared subject"
-  refuse_after_loop
+  check_state
   rm -rf "$state/ready" "$state/prd"
   rm -f "$subject/docs/PRD.md"
   check_settings
@@ -117,6 +118,7 @@ prd() {
 
 plan() {
   refuse_key
+  check_state
   rm -f "$state/ready"
   [ -f "$subject/docs/PRD.md" ] || die "plan: there is no PRD"
   # Reason: the generator merges with an existing prd.json, and the tracked one is from an old sprint
@@ -131,7 +133,7 @@ plan() {
 
 loop() {
   local iterations=$1 rc=0
-  refuse_after_loop
+  check_state
   check_settings
   [ -f "$state/ready" ] || die "loop: there is no plan from a PRD call of this run"
   cd "$subject"
@@ -145,7 +147,7 @@ loop() {
 
 # Committed work only: what a story left uncommitted has not passed validation. State files stay out.
 pack() {
-  local out=$1 base stories cost f
+  local out=$1 base stories cost f LC_ALL=C # in some locales [a-f] matches upper case too
   local -a costs=()
   refuse_key
   # Reason: agent-made code can write this file, and git would take a line such as --output=FILE as an option

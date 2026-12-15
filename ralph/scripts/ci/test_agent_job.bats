@@ -125,6 +125,10 @@ judge() {
     [ "$status" -ne 0 ] || { echo "$case: prepare passed"; false; }
     [[ "$output" == *"make validate"* ]] || { echo "$case: $output"; false; }
     run prd; [ "$status" -ne 0 ] || { echo "$case: prd passed"; false; }
+    # Nor with a PRD and a plan that this run did not make, as in a state folder that was used before
+    mkdir -p "$SUBJECT/docs"; cp "$PRD_FILE" "$SUBJECT/docs/PRD.md"
+    run bash "$JOB" plan "$SUBJECT"; [ "$status" -ne 0 ] || { echo "$case: plan passed"; false; }
+    : > "$T/state/ready"; run loop; [ "$status" -ne 0 ] || { echo "$case: loop passed"; false; }
     [ ! -s "$CALLS" ] || { echo "$case: claude was called"; false; }
   done
 }
@@ -220,9 +224,10 @@ judge() {
   mkdir -p "$SUBJECT/.scaffolds"; echo "echo loaded > '$T/adapter-loaded'" > "$SUBJECT/.scaffolds/ralph.sh"
   : > "$CALLS"
   run loop; [ "$status" -ne 0 ]; [[ "$output" == *"a loop has run"* ]]
-  # Nor after a new plan
+  # Nor does plan run the generator from the subject, which the agent may have changed
   run prd; [ "$status" -ne 0 ]
-  bash "$JOB" plan "$SUBJECT"; run loop; [ "$status" -ne 0 ]
+  run bash "$JOB" plan "$SUBJECT"; [ "$status" -ne 0 ]; [[ "$output" == *"a loop has run"* ]]
+  run loop; [ "$status" -ne 0 ]
   [ ! -s "$CALLS" ]; [ ! -e "$T/adapter-loaded" ]
 }
 

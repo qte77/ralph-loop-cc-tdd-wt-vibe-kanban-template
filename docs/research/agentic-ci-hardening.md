@@ -443,9 +443,11 @@ out of its own environment and read the cost from the output stream. Those two c
    - Only `prd` and `loop` get the key. The other three refuse to run with it.
    - `prepare` runs `make validate` once on the untouched subject, with the loop's timeout, and refuses a base that
      fails it. No story could pass there, and the calls would still cost money.
-   - One loop per job. After it, `prd` and `loop` refuse to run with the same state folder, because a step with the key
-     would load files that the agent left in the subject. This guards against a workflow mistake. It does not stop
-     agent code, which can write that folder.
+   - One loop per job. After it, `prd`, `plan` and `loop` refuse to run with the same state folder, because they would
+     run files that the agent left in the subject, some of them next to the key. They also refuse a subject that did
+     not pass `prepare`. This guards against a workflow mistake. It does not stop agent code, which can write that
+     folder.
+   - `pack` takes only a full commit ID as the base, because agent code can write the file that holds it.
    - `pack` runs after agent-made code has run, so its output is untrusted. The PR job decides.
    - The artifact holds committed work only. That includes commits of a story that failed; the PR text shows each
      story's status.
@@ -459,8 +461,10 @@ out of its own environment and read the cost from the output stream. Those two c
 
 - The preconditions for PR-triggered workflows in 3.1, before the weekly workflow is turned on.
 - The two-job workflow and the rewritten prompts.
-- A step in the agent job that installs `bubblewrap` and `socat` before the first step of `agent_job.sh`, and one
-  that installs `bats`. CI mode does not start without the first two, and `make validate` fails without the third.
+- Steps in the agent job that install `bubblewrap`, `socat` and `bats`, all before `prepare`. CI mode does not start
+  without the first two. `prepare` runs `make validate`, which fails without `bats` or `shellcheck`; hosted Ubuntu
+  runners have had `shellcheck` preinstalled, so check that on the image in use.
+- `timeout-minutes` with room for one more validation, the one in `prepare`.
 - The public inputs inside the folder that the PRD call may read. That call has only the Read tool, and
   `--restricted` confines it to its working folder.
 - Three settings, beside the ones that `agent_job.sh` insists on:
