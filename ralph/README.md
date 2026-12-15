@@ -237,6 +237,7 @@ ralph/
     └── lib/
         ├── config.sh              # Centralized configuration
         ├── common.sh              # Shared utilities (logging, colors)
+        ├── run_cost.sh            # Cost limit for a whole run (CI mode)
         ├── judge.sh               # Claude-as-Judge evaluation
         ├── vibe.sh                # Vibe Kanban REST API
         ├── validate_json.sh       # JSON validation utilities
@@ -282,8 +283,11 @@ Centralized in `ralph/scripts/lib/config.sh`:
 - `RALPH_COST_LIMIT` (unset by default) — USD cap per `claude -p` call, passed
   as `--max-budget-usd`. Unset means no cap (today's behavior). Applies to
   every claude invocation in `ralph.sh`, `parallel_ralph.sh`, and
-  `lib/judge.sh`. Tracks per-call spend only — see the [backlog plan](../docs/plans/2026-11-17-0001-template-backlog.md) for
-  per-story/per-run cumulative tracking (still open)
+  `lib/judge.sh`. Tracks per-call spend only; [CI mode](#ci-mode) adds a limit for
+  the whole run. Totals outside CI mode are still open, see the
+  [backlog plan](../docs/plans/2026-11-17-0001-template-backlog.md)
+- `RALPH_REQUESTS_ENABLED=true` — Add `ralph/REQUESTS.md` to story and fix
+  prompts. Always off in CI mode
 
 **Models (Automatic Routing):**
 
@@ -653,10 +657,18 @@ while the policy is tuned.
 must never take: `git push`, `gh pr merge`, `git reset --hard`,
 `git rebase`, and `git commit --amend` (amend would otherwise let a
 story's own commits mask RED/GREEN TDD verification). **Deny rules apply
-in every permission mode, including `bypassPermissions`** — they are the
-backstop, not a replacement for isolation. They are also not a full
-security boundary: an equivalent command invoked differently (e.g.
-`git -C . push`) is not matched by a prefix-based rule.
+in every permission mode, including `bypassPermissions`, as long as the
+settings file is loaded** — they are the backstop, not a replacement for
+isolation. `--restricted` and `--setting-sources user` leave the project's
+settings file out, deny rules included, so [CI mode](#ci-mode) passes the same
+rules on the command line. They are also not a full security boundary: an
+equivalent command invoked differently (e.g. `git -C . push`) is not matched by
+a prefix-based rule.
+
+`ralph.sh` runs `make validate` and `make validate_quick` without
+`ANTHROPIC_API_KEY`, which keeps the key out of test output and logs. This is
+no boundary either: code that runs there can read the key from the environment
+of `ralph.sh`, and outside CI mode the agent's own Bash calls see the key too.
 
 **Only use in:** Isolated environments (DevContainers, VMs).
 
@@ -705,6 +717,72 @@ Runs without human approval:
   (`merge_best()` in `parallel_ralph.sh`) — no `git push`; the merge
   commit stays local until pushed
 - No interactive prompts
+
+### CI Mode
+
+`RALPH_CI_MODE=true` is for a run on a CI runner that nobody watches. Every
+`claude -p` call in `ralph.sh` then gets a fixed, strict flag set. Any value but
+empty or `false` turns it on. The reasons are in
+[the design](../docs/research/agentic-ci-hardening.md).
+
+```bash
+export RALPH_CI_MODE=true
+export RALPH_CI_TOOLS='Bash,Edit,Read'
+export RALPH_CI_ALLOWED_TOOLS='Read,Edit,Bash(make validate),Bash(git add:*),Bash(git commit:*)'
+export RALPH_CI_MAX_TURNS=40       # agent turns per claude call
+export RALPH_COST_LIMIT=2          # USD per claude call
+export RALPH_RUN_COST_LIMIT=10     # USD for the whole run
+bash ralph/scripts/ralph.sh 5
+```
+
+The amounts are examples. None of these settings has a default in CI mode: the
+run does not start while one is missing or invalid.
+
+The run also needs `bubblewrap` and `socat`, and a system where `bwrap` may
+create user namespaces. On GitHub's `ubuntu-latest`, seen 2026-12-15, installing
+the two packages is enough.
+
+- **Flags:** `--bare --restricted --permission-mode dontAsk
+  --permission-prompts none`, plus `--tools`, `--allowedTools`, `--max-turns`
+  and `--max-budget-usd` from the settings above, `--output-format json`, and
+  `--disallowedTools` with the deny rules of `.claude/settings.json`.
+- **Key:** `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` is always on, so the agent's Bash
+  calls run in Claude Code's sandbox without the key. The run is refused where
+  that sandbox cannot start, because `claude` then fails every Bash call. The
+  sandbox hides the key and nothing else: from inside it, the network was open
+  and the project, the home directory and `/tmp` were writable. `claude` also
+  warns that the scrub forces the `default` permission mode; the probes saw the
+  same calls allowed and denied as without it. Only the `claude` calls get the
+  key in their environment; `git`, its hooks, `make` and `jq` start without it.
+- **Allow-list:** name exact build and test commands, and keep prefix rules
+  narrow. `Bash(make validate)` above is exact. `Bash(git add:*)` and
+  `Bash(git commit:*)` are prefix rules: they allow any arguments after the
+  prefix. A deny rule matches by prefix too, so `git commit -m x --amend` should
+  pass the rule against `git commit --amend` (inferred, not tested). Do not allow
+  `Bash(git:*)`, a bare interpreter (`Bash(python:*)`) or a shell: with
+  `Bash(git:*)` allowed, `git -C . push` runs despite the deny rule. `claude` also
+  runs some read-only commands that are not on the list, such as `git status`
+  (seen without the scrub).
+- **Run cost:** `ralph.sh` adds up the cost that each call reports and starts no
+  new call at the limit. A call that is already running is not stopped, so a run
+  can cost up to the run limit plus one call's limit, and slightly more where a
+  call overshoots its own. A call with no readable cost counts as its full limit
+  and ends the run. The limit guards against runaway cost, not against hostile
+  code: validation runs agent-written code as the same user, outside the sandbox.
+  The hard bound is the spend limit of the key. The result is in
+  `$RALPH_TMP_DIR/run_cost.json`, which the agent can also write to; its
+  `stop_reason` is `null` unless cost ended the run. Reaching the limit is exit
+  code 0.
+- **Left out:** `ralph/REQUESTS.md` and compound write-back.
+- **Refused:** `parallel_ralph.sh` (so `make ralph_run` too) and the Makefile
+  targets that run a slash skill, because `--bare` loads no skills. Call
+  `ralph.sh` directly.
+- **No story timeout:** set a timeout on the CI job.
+
+The flags and the scrub are hygiene, not a boundary. `ralph.sh` runs
+`make validate` outside the sandbox, so code that the agent wrote can read the key
+there from the environment of other processes, and the network is open. The CI job has to be the boundary: no write token,
+no other secret, and a key with its own spend limit.
 
 ## Known Failure Modes
 

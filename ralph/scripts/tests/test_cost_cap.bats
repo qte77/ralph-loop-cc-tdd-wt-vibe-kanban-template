@@ -47,7 +47,7 @@ teardown() {
 }
 
 @test "ralph.sh compress_progress call includes the budget flag" {
-    grep -B2 -A2 'compress_prompt" | claude -p --model haiku' ralph/scripts/ralph.sh | grep -q 'claude_budget_flags'
+    grep -B5 'claude -p --model haiku' ralph/scripts/ralph.sh | grep -q 'claude_budget_flags'
 }
 
 @test "parallel_ralph.sh review-learnings call includes the budget flag" {
