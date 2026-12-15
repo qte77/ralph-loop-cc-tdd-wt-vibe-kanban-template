@@ -559,8 +559,13 @@ commit_story_state() {
     local message="$2"
 
     # Generate/update application documentation
-    local app_readme=$(generate_app_readme)
-    local app_example=$(generate_app_example)
+    # Reason: not in CI mode. They are files under src/ that no story asked for,
+    # and the PR job rejects any change there.
+    local app_readme="" app_example=""
+    if ! ralph_ci_mode; then
+        app_readme=$(generate_app_readme)
+        app_example=$(generate_app_example)
+    fi
 
     # Commit state files (prd.json, progress.txt, README.md, example.py)
     log_info "Committing state files..."

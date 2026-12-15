@@ -1,0 +1,18 @@
+# Makefile.ralph — validation for work on this template itself.
+# Included by the core Makefile when .scaffold holds "ralph"; ralph/scripts/ci/agent_job.sh writes it.
+# Covers the shell scripts and their BATS suites, not the Python tests.
+
+.PHONY: validate validate_quick
+
+# Reason: a running loop exports RALPH_* settings that would change what the suites test
+CLEAN_ENV = env -i PATH="$$PATH" HOME="$$HOME" TMPDIR="$${TMPDIR:-/tmp}"
+
+validate_quick:  ## Lint the shell scripts
+	set -e
+	shellcheck -S error ralph/scripts/*.sh ralph/scripts/lib/*.sh
+	shellcheck -S warning ralph/scripts/ci/*.sh
+
+validate: validate_quick  ## Lint the shell scripts and run all BATS suites
+	set -e
+	command -v bats > /dev/null || { echo "bats is not installed" >&2; exit 1; }
+	$(CLEAN_ENV) bats ralph/scripts/tests/*.bats ralph/scripts/ci/*.bats

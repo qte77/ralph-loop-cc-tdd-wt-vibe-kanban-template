@@ -98,11 +98,9 @@ that, so the first version of this design could never open a PR. Instead:
   summary of the stories run, cost and exit status. Both go up as an artifact with a short `retention-days`.
   The job pushes nothing.
 - Validation needs a scaffold: in a plain checkout of this template `make validate` fails.
-  - The consumer holds a small make file with `validate` and `validate_quick`. The job copies it into the subject
-    as `Makefile.<name>` and names it in `.scaffold`, which is how the template's `Makefile` finds a scaffold. So
-    the two coexist.
-  - Both files are listed in the subject's `.git/info/exclude`, so they stay out of the patch. If the agent adds
-    one anyway, the PR job rejects it by name.
+  - `Makefile.ralph` in this template holds `validate` and `validate_quick` for work on the template itself. The
+    `prepare` step names it in the subject's `.scaffold`, which is how the template's `Makefile` finds a scaffold.
+  - Git ignores `.scaffold`, so it stays out of the patch. The PR job rejects a change to either file by name.
   - The agent can edit that copy and the tests. A green validation is therefore a claim, not proof, and the PR
     text says so.
 
@@ -277,6 +275,7 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
   calls, so `git`, its hooks, `make` and `jq` start without it. Outside CI mode only validation runs without it.
   This keeps the key out of test output and logs. It is no boundary: a process running as the same user can
   still read it from the start environment of `ralph.sh` or from `claude` through `/proc`.
+- Never trace a CI-mode run (`bash -x`, `set -x`). The trace prints the key.
 
 **Probe results.** CLI 2.1.347 with a dummy key against a fake API on localhost, 2026-12-15. The runs show what
 the CLI did with scripted tool calls, not how a model behaves.
@@ -288,6 +287,7 @@ the CLI did with scripted tool calls, not how a model behaves.
 | User settings with an allow rule, `--restricted` | not applied | hosted, Codespace |
 | `--restricted` with `bypassPermissions` | refused, exit 1 | hosted, Codespace |
 | File outside the project, `--restricted` | Read refused | hosted, Codespace |
+| `--tools Read,Glob,Grep` with `--bare --restricted` | only Read is there, no Glob and no Grep | Codespace |
 | The five deny rules against broad `Bash(git:*)` and `Bash(gh:*)` | all denied | hosted, Codespace |
 | `git push` chained with `&&` or `;`, or in `$(...)`, broad allow | denied | hosted, Codespace |
 | `git -C . push`, broad allow | **ran** | hosted, Codespace |
@@ -392,6 +392,16 @@ out of its own environment and read the cost from the output stream. Those two c
     reason are in `run_cost.json`, which the consumer's JSON summary has to report. The agent can write to that
     file too, so the reported cost is a claim, not a measurement.
   - CI needs no human-readable stream, which is what blocked this in #90.
+- **Two fixed parts of the run limit** (`ralph/scripts/ci/agent_job.sh`). The PRD call and the loop are separate
+  steps, and each has its own limit: `RALPH_CI_PRD_COST_LIMIT` and `RALPH_CI_LOOP_COST_LIMIT`.
+  - `prepare`, `prd` and `loop` refuse to start unless both are positive and add up to no more than
+    `RALPH_RUN_COST_LIMIT`. What the PRD call leaves over is not passed on.
+  - Every `claude` call falls under one of the two. The plan step between them makes no `claude` call.
+  - If the PRD call fails, gives no text or reports no readable cost, the loop does not start.
+  - Worst case for the whole run: the PRD limit plus that one call's overshoot, plus the loop limit, one per-call
+    limit and that call's overshoot. So the total can pass `RALPH_RUN_COST_LIMIT`. The spend limit of the key
+    stays the hard bound.
+  - Setting the job's `timeout-minutes` is part of the limit: `ralph.sh` has no timeout per story.
 - Start with fewer iterations than today's 25, and raise them only after reviewed runs.
 - **Schedule.** A required reviewer turns a weekly schedule into a weekly approval.
   - Default: dispatch-only until two or three runs have been reviewed.
@@ -423,13 +433,26 @@ out of its own environment and read the cost from the output stream. Those two c
 6. In CI mode only the `claude` calls get the key in their environment.
 7. The two scripts of the PR job in `ralph/scripts/ci/`. Their tests use hand-made patches, also for the apply
    steps of the PR text. They have not run on a hosted runner.
+8. The steps of the agent job in `ralph/scripts/ci/agent_job.sh`: `prepare`, `prd`, `plan`, `loop` and `pack`.
+   - The scripts run from the pinned checkout. The agent works on a second checkout of the same commit.
+   - Only `prd` and `loop` get the key. The other three refuse to run with it.
+   - `pack` runs after agent-made code has run, so its output is untrusted. The PR job decides.
+   - The artifact holds committed work only. That includes commits of a story that failed; the PR text shows each
+     story's status.
+   - Tested with bats, and once from `prepare` to `check_candidate.sh` on 2026-12-15: the real CLI against a fake
+     API with a dummy key, and a stand-in for `bwrap` that isolates nothing. Not tested: the job inside the real
+     sandbox, against the real API, or on a hosted runner.
+9. `Makefile.ralph`, the `validate` recipe for work on this template itself. It covers the shell scripts and their
+   bats suites, not the Python tests.
 
 **Each consumer:**
 
 - The preconditions for PR-triggered workflows in 3.1, before the weekly workflow is turned on.
 - The two-job workflow and the rewritten prompts.
-- A step in the agent job that installs `bubblewrap` and `socat` before the loop. CI mode does not start
-  without them.
+- A step in the agent job that installs `bubblewrap` and `socat` before the first step of `agent_job.sh`, and one
+  that installs `bats`. CI mode does not start without the first two, and `make validate` fails without the third.
+- The public inputs inside the folder that the PRD call may read. That call has only the Read tool, and
+  `--restricted` confines it to its working folder.
 - Dependabot `gitsubmodule` updates.
 - A submodule bump to a commit that has the changes above.
 - A pinned CLI version. A bump repeats the scrub probes (3.3).
@@ -453,6 +476,8 @@ out of its own environment and read the cost from the output stream. Those two c
   - **Git hooks are a second route.** Validation can write `.git/hooks`, and the loop's own `git commit` then
     runs that hook outside the sandbox. The hook no longer gets the key in its environment, but `/proc` is open
     to it too.
+  - **The scaffold adapter is a third.** The loop sources `.scaffolds/<name>.sh` from the checkout into its own
+    shell, which holds the key. The folder is ignored by git, and the agent can write it.
   - **Not done, and not tested:** running validation under `bwrap` with its own PID namespace, which should hide
     the other processes from it. It would not close the hook route.
   - Hosted runners have open egress.
