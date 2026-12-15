@@ -140,6 +140,24 @@ load_from_ralph() {
     run_cost_exhausted || fail "kept running after a killed call"
 }
 
+@test "a log path that is not a regular file starts no call and stops the run" {
+    set -o pipefail
+    local log="$RALPH_TMP_DIR/call.log" kind rc
+    export STUB_OUTPUT
+    STUB_OUTPUT="$(result_json 1)"
+    for kind in pipe link; do
+        run_cost_init
+        rm -f "$log"
+        if [ "$kind" = pipe ]; then mkfifo "$log"; else ln -s "$BATS_TEST_TMP_DIR/elsewhere" "$log"; fi
+        rc=0
+        run_cost_call "$log" timeout 5 claude -p < /dev/null || rc=$?
+        [ "$rc" = "1" ] || fail "$kind: rc $rc"
+        [ "$(claude_calls)" = "0" ] || fail "$kind: claude was called"
+        [ "$(cost_field .stop_reason)" = "unsafe log path" ] || fail "$kind: $(cost_field .stop_reason)"
+        run_cost_exhausted || fail "$kind: kept running"
+    done
+}
+
 @test "outside CI mode nothing is counted, stopped or written" {
     unset RALPH_CI_MODE RALPH_RUN_COST_LIMIT
     run_cost_init
@@ -237,18 +255,19 @@ make_loop_repo() {
     [ "$(cost_field .spent_usd)" = "12" ]
 }
 
-# git, jq and make from PATH, recording the key they were started with
+# git and jq from PATH, recording the key they were started with
 record_keys() {
     local tool
-    for tool in git jq make; do
+    for tool in git jq; do
         printf '#!/bin/sh\necho "%s key=${ANTHROPIC_API_KEY-unset}" >> "$KEYS_FILE"\nexec %s "$@"\n' \
             "$tool" "$(command -v "$tool")" > "$BATS_TEST_TMP_DIR/$tool"
         chmod +x "$BATS_TEST_TMP_DIR/$tool"
     done
-    mv "$BATS_TEST_TMP_DIR"/{git,jq,make} "$BATS_TEST_TMP_DIR/bin/"
+    mv "$BATS_TEST_TMP_DIR"/{git,jq} "$BATS_TEST_TMP_DIR/bin/"
 }
 
-@test "in CI mode only the claude calls get the key, not git, its hooks, jq or make" {
+# make: ralph/scripts/ci/test_agent_job.bats, where a story reaches validation
+@test "in CI mode only the claude calls get the key, not git, its hooks or jq" {
     make_loop_repo
     printf '#!/bin/sh\necho "hook key=${ANTHROPIC_API_KEY-unset}" >> "$KEYS_FILE"\n' > .git/hooks/pre-commit
     chmod +x .git/hooks/pre-commit

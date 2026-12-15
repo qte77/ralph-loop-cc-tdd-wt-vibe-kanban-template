@@ -30,12 +30,20 @@ run_cost_init() {
 # key that ralph_ci_hold_key took out of the environment.
 # Reason: the cost comes from the call's own output stream. The log is in a
 # directory that the agent can write to, so it is never read back.
+# Reason: opening a planted named pipe would hang until the job's timeout, and a link would send the
+# output elsewhere. The check leaves a gap between two commands; the job's timeout covers that.
 run_cost_call() {
   local log="$1" output rc=0
   shift
   if ! ralph_ci_mode; then
     "$@" 2>&1 | tee "$log"
     return
+  fi
+  if [ "$log" != /dev/null ] && { [ -L "$log" ] || { [ -e "$log" ] && [ ! -f "$log" ]; }; }; then
+    log_error "Not a regular file: $log. No call started, stopping the run"
+    RUN_COST_STOP_REASON="unsafe log path"
+    _run_cost_save
+    return 1
   fi
   output=$(
     {
