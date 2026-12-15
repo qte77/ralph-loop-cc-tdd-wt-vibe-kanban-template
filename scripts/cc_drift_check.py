@@ -36,9 +36,15 @@ BREAKING_PHRASES = re.compile(
 CODE_SPAN = re.compile(r"`([^`]+)`", ASCII)
 ROW_KINDS = {"flag", "env", "setting", "hook event"}
 ZWSP = "\u200b"
-# GitHub rejects an issue body over 65536 characters; these two keep it near 50000.
+# GitHub rejects an issue body over 65536; whether that counts characters or bytes is not
+# verified, so these two keep it near 50000 UTF-8 bytes, which holds for both.
 MAX_LINES = 100
-MAX_LINE_CHARS = 500
+MAX_LINE_BYTES = 500
+
+
+def _cut(line: str) -> str:
+    """First MAX_LINE_BYTES bytes of the line; a character split by the cut is dropped."""
+    return line.encode("utf-8")[:MAX_LINE_BYTES].decode("utf-8", errors="ignore")
 
 
 class DriftError(Exception):
@@ -162,7 +168,7 @@ def check(changelog: str, inventory: str, baseline: str) -> list[tuple[str, list
 
 def render_body(version: str, lines: list[str]) -> str:
     """Issue body: lines in a code fence longer than any backtick run, @ neutralised, size cap."""
-    safe = [ln.replace("@", "@" + ZWSP)[:MAX_LINE_CHARS] for ln in lines[:MAX_LINES]]
+    safe = [_cut(ln.replace("@", "@" + ZWSP)) for ln in lines[:MAX_LINES]]
     left_out = len(lines) - len(safe)
     note = f"\n{left_out} more matching line(s) left out; see the changelog.\n" if left_out else ""
     longest = max((len(r) for ln in safe for r in re.findall(r"`+", ln)), default=0)

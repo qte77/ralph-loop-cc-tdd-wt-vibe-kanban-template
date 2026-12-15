@@ -180,9 +180,11 @@ def test_neutralise_mentions_and_fence():
     assert len(fence) >= 5  # longer than the 4-backtick run in the input
 
 
-def test_body_stays_under_the_github_limit_and_says_what_was_cut():
-    body = d.render_body("2.1.9", ["- " + "@`" * 5000] * 500)
-    assert len(body) < 65536  # GitHub rejects a longer issue body
+@pytest.mark.parametrize("text", ["@`", "`", "\U0001f600", "a\u20ac"])
+def test_body_stays_under_the_github_limit_and_says_what_was_cut(text):
+    body = d.render_body("2.1.9", ["- " + text * 5000] * 500)
+    assert len(body.encode()) < 65536  # GitHub rejects a longer issue body
+    assert "\ufffd" not in body  # a character cut in half is dropped, not garbled
     assert "400 more" in body
     assert "more" not in d.render_body("2.1.9", ["- x"] * 100).split("```")[2]
 
