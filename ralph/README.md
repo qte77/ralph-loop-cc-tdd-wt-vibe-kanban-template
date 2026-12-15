@@ -234,6 +234,9 @@ ralph/
     ├── stop.sh                # Stop running loops
     ├── vibe.sh                # Vibe Kanban management
     ├── watch.sh               # Live log monitoring
+    ├── ci/                    # PR job of the consumers' CI workflow, with its tests
+    │   ├── check_candidate.sh     # Judge an agent-made patch, write a checked one
+    │   └── build_pr_body.sh       # Write the PR text for a checked patch
     └── lib/
         ├── config.sh              # Centralized configuration
         ├── common.sh              # Shared utilities (logging, colors)
