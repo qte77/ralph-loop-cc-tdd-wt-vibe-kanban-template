@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `docs/research/agentic-ci-hardening.md` records the first hosted dry run of the agent job (run 49745219656): what it showed, what is still untested, and that the sandboxed Bash can write outside the project. It also corrects the note on the Ubuntu 26.04 image, which already had `bubblewrap`
 - `.github/dependabot.yml` now matches the estate baseline's uv variant byte for byte. That variant took this repo's 7-day `cooldown` and now applies it to both entries, so `github-actions` version updates also wait 7 days. Security updates are not delayed: "The `cooldown` option is only available for *version* updates, not *security* updates" ([Dependabot options reference](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference)). The local header comments are replaced by the baseline's
 - Devcontainer Node feature pinned to `"version": "24"` (was the feature default, `lts`), so the dev environment matches the Node 24 estate target.
 - Markdown lint settings follow the estate conventions, so the recursive glob of the newer shared lint workflow passes: `MD060` (table pipe spacing) off, `MD024` checks siblings only, and `MD025` ignores the front-matter title. Three code fences gain a `text` language and two lists in `.devcontainer/README.md` gain a blank line before them
