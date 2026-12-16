@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: qte77/research-ralphy
-          ref: 8273ec30f0e90aba2d0d7a31269ef64ded9f3967
+          ref: 8fab82b325a4bbbb041a3a2b4953719d6f751a7a
           path: consumer
           persist-credentials: false
 
