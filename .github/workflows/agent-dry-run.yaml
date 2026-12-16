@@ -91,11 +91,14 @@ jobs:
           node "$RUNNER_TEMP/claude-code/node_modules/@anthropic-ai/claude-code/install.cjs"
           echo "$RUNNER_TEMP/claude-code/node_modules/.bin" >> "$GITHUB_PATH"
 
-      # dry run: the CLI version also goes into the summary
+      # dry run: also which bwrap it is, and both versions go into the summary
       - name: Check the tools
         run: |
           version=$(claude --version)
+          bwrap=$(command -v bwrap)
+          package=$(dpkg -S "$(realpath "$bwrap")")  # fails for a file that no package owns
           echo "- CLI: $version" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "- Sandbox: $(bwrap --version), $package" | tee -a "$GITHUB_STEP_SUMMARY"
           bats --version
           shellcheck --version
 
