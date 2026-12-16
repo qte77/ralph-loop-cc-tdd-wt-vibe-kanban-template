@@ -1,7 +1,8 @@
 # Agentic CI for Ralph consumers: hardened design
 
 **Status:** design of 2026-12-14, reviewed and revised 2026-12-15. The template part (section 4) was built on
-2026-12-15 and this document describes it as built. The consumer part is not built yet. The shape of the
+2026-12-15 and this document describes it as built. The consumer part was merged on 2026-12-16 and has not
+run yet; a dry run of its agent job has (section 4). The shape of the
 output (3.1, "What the loop works on") was changed on 2026-12-15, before any consumer code, for the first runs
 only.
 **Scope:** the weekly workflow in `qte77/learnings-ralphy` and `qte77/research-ralphy` (both public), and
@@ -437,7 +438,7 @@ out of its own environment and read the cost from the output stream. Those two c
 5. The env scrub in CI mode, with a check at the start that its sandbox works.
 6. In CI mode only the `claude` calls get the key in their environment.
 7. The two scripts of the PR job in `ralph/scripts/ci/`. Their tests use hand-made patches, also for the apply
-   steps of the PR text. They have not run on a hosted runner.
+   steps of the PR text. Outside those tests only `check_candidate.sh` has run on a hosted runner (item 8).
 8. The steps of the agent job in `ralph/scripts/ci/agent_job.sh`: `prepare`, `prd`, `plan`, `loop` and `pack`.
    - The scripts run from the pinned checkout. The agent works on a second checkout of the same commit.
    - Only `prd` and `loop` get the key. The other three refuse to run with it.
@@ -452,9 +453,10 @@ out of its own environment and read the cost from the output stream. Those two c
    - `pack` runs after agent-made code has run, so its output is untrusted. The PR job decides.
    - The artifact holds committed work only. That includes commits of a story that failed; the PR text shows each
      story's status.
-   - Tested with bats, and once from `prepare` to `check_candidate.sh` on 2026-12-15: the real CLI against a fake
-     API with a dummy key, and a stand-in for `bwrap` that isolates nothing. Not tested: the job inside the real
-     sandbox, against the real API, or on a hosted runner.
+   - Tested with bats, and on 2026-12-16 in one dry run on a hosted runner, from `prepare` to
+     `check_candidate.sh`: the real CLI in the real sandbox, against a fake API with a dummy key (results under
+     "Before the first real run"). Not tested: the real API, and the two steps of the PR job that write the PR text
+     and make the signed commit.
 9. `Makefile.ralph`, the `validate` recipe for work on this template itself. It covers the shell scripts and their
    bats suites, not the Python tests.
 
@@ -465,7 +467,8 @@ out of its own environment and read the cost from the output stream. Those two c
 - Steps in the agent job that install `bubblewrap`, `socat` and `bats`, all before `prepare`. CI mode does not start
   without the first two. `prepare` runs `make validate`, which fails without `bats` or `shellcheck`. GitHub's
   Ubuntu 24.04 image (20261129.29.1, its software list read 2026-12-15) has `shellcheck` and none of the other three.
-  The same holds for Ubuntu 26.04 (20261129.15.1), which `ubuntu-latest` was in this repo's BATS run of that day.
+  Ubuntu 26.04 (20261129.15.1), which `ubuntu-latest` was in the dry run, already had `bubblewrap`: the install
+  step unpacked only `socat`. Keep both in that step, because an image can drop a package.
 - `timeout-minutes` with room for one more validation, the one in `prepare`.
 - The public inputs inside the folder that the PRD call may read. That call has only the Read tool, and
   `--restricted` confines it to its working folder.
@@ -485,11 +488,20 @@ out of its own environment and read the cost from the output stream. Those two c
 - A submodule bump to a commit that has the changes above.
 - A pinned CLI version. A bump repeats the scrub probes (3.3).
 
-**Before the first real run,** because no test has covered the job inside the real sandbox:
+**Before the first real run:**
 
-1. One run of all five steps on a hosted runner with the real `bubblewrap` and `socat`, a dummy key and a fake API. It
-   has a symlink planted in the folder that the PRD call may read, to see whether the Read tool follows it out.
-2. Then one run that the owner dispatches, with one or two iterations and a low spend limit on the key. Compare the
+1. Done on 2026-12-16: one run of all five steps on a hosted runner with the real `bubblewrap` (0.11.1) and `socat`,
+   CLI 2.1.347, a dummy key and a fake API (`.github/workflows/agent-dry-run.yaml`,
+   [run 49745219656](https://github.com/qte77/ralph-loop-cc-tdd-wt-vibe-kanban-template/actions/runs/49745219656);
+   its log expires). The API sends scripted tool calls, so the run does not show how a model behaves. It showed:
+   - The Read tool of the PRD call read a file in its folder. It refused a file outside that folder, and also a
+     symlink planted in the folder that points to it.
+   - A test that searches `/proc/*/environ` for the key did not find it in the agent's Bash. The same test found it
+     in the loop's own validation, which runs outside the sandbox (section 5).
+   - The key was in no request body, and not in the output of the two `claude` steps, the state folder or the
+     artifact.
+   - The story passed, and `check_candidate.sh` accepted the patch with its two files.
+2. Open: one run that the owner dispatches, with one or two iterations and a low spend limit on the key. Compare the
    cost that it reports with the Console before any further run.
 
 **Owner actions** (outside the repos):
@@ -507,7 +519,8 @@ out of its own environment and read the cost from the output stream. Those two c
 - **Code the agent writes can read the key and send it anywhere.**
   - The env scrub (3.3) closes the direct way, through the agent's Bash calls. The loop's `make validate` stays
     open: it runs agent-written tests as the same user, outside the sandbox. From there the key is readable
-    through `/proc`.
+    through `/proc`. The sandbox does not keep the agent's Bash inside the project either: in the dry run
+    (section 4) a test in it wrote to a file in the runner's temp folder.
   - **Git hooks are a second route.** Validation can write `.git/hooks`, and the loop's own `git commit` then
     runs that hook outside the sandbox. The hook no longer gets the key in its environment, but `/proc` is open
     to it too.
