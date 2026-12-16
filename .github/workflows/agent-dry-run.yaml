@@ -1,0 +1,185 @@
+# Dry run of the consumers' weekly agent job: the pinned CLI in its real sandbox, against a fake API on
+# localhost with a dummy key. It costs nothing and holds no secret. Run it before a consumer moves its
+# template pin or its CLI pin. Design: docs/research/agentic-ci-hardening.md.
+#
+# The agent job is a copy of the one in qte77/research-ralphy, .github/workflows/ralphy-weekly.yaml. Keep
+# the two equal, except for the steps and lines marked "dry run".
+#
+# A run is red if the Read tool follows the planted link out of its folder. That is a finding about the
+# design, not a fault of this workflow: do not relax the check.
+name: Agent Dry Run
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: agent-dry-run
+  cancel-in-progress: false
+
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45 # dry run: shorter
+    permissions:
+      contents: read
+    cache-mode: none
+    env:
+      DISABLE_AUTOUPDATER: "1"
+      COMPOUND_ENABLED: "false"
+      # make validate takes minutes; the default for a Bash call is two
+      BASH_DEFAULT_TIMEOUT_MS: "600000"
+      RALPH_VALIDATION_TIMEOUT: "900"
+      RALPH_CI_TOOLS: Bash,Edit,Read
+      RALPH_CI_ALLOWED_TOOLS: Read,Edit,Bash(make validate),Bash(make validate_quick),Bash(git add:*),Bash(git commit:*)
+      RALPH_CI_MAX_TURNS: "40"
+      RALPH_COST_LIMIT: "2"
+      RALPH_RUN_COST_LIMIT: "10"
+      RALPH_CI_PRD_COST_LIMIT: "3"
+      RALPH_CI_LOOP_COST_LIMIT: "7"
+    steps:
+      # dry run: the consumer is a second repository here. It brings the CLI pin, the prompt and the instruction.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: qte77/research-ralphy
+          ref: 8273ec30f0e90aba2d0d7a31269ef64ded9f3967
+          path: consumer
+          persist-credentials: false
+
+      # dry run: the commit under test, not the consumer's pin
+      - name: Check out the template that runs the loop
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: runner
+          persist-credentials: false
+
+      - name: Check out the public research notes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: qte77/ai-agents-research
+          ref: main
+          path: read/ai-agents-research
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /docs/learnings/
+            /triage/cc-changelog/
+
+      - name: Record the inputs
+        run: |
+          echo "RALPH_CI_STATE_DIR=$RUNNER_TEMP/state" >> "$GITHUB_ENV"
+          {
+            echo "- Template commit: \`$(git -C runner rev-parse HEAD)\`"
+            echo "- Consumer commit: \`$(git -C consumer rev-parse HEAD)\`"
+            echo "- ai-agents-research commit: \`$(git -C read/ai-agents-research rev-parse HEAD)\`"
+            echo "- Runner image: $ImageOS $ImageVersion"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install the sandbox tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap socat
+
+      - name: Install the pinned Claude Code CLI and bats
+        run: |
+          mkdir "$RUNNER_TEMP/claude-code"
+          cp consumer/.github/claude-code/package.json consumer/.github/claude-code/package-lock.json "$RUNNER_TEMP/claude-code/"
+          npm ci --ignore-scripts --prefix "$RUNNER_TEMP/claude-code"
+          node "$RUNNER_TEMP/claude-code/node_modules/@anthropic-ai/claude-code/install.cjs"
+          echo "$RUNNER_TEMP/claude-code/node_modules/.bin" >> "$GITHUB_PATH"
+
+      - name: Check the tools
+        run: |
+          claude --version | tee -a "$GITHUB_STEP_SUMMARY"
+          bats --version
+          shellcheck --version
+
+      - name: Prepare the checkout that the agent works on
+        run: bash runner/ralph/scripts/ci/agent_job.sh prepare read/template
+
+      # dry run: this step is extra
+      - name: Plant the probes and start the fake API
+        run: python3 runner/scripts/agent_dry_run.py serve read read/template "$RUNNER_TEMP/dry-run"
+
+      # dry run: a dummy key, the local API, and a copy of the output for the key check
+      - name: Write the PRD
+        timeout-minutes: 20
+        env:
+          ANTHROPIC_API_KEY: dummy-not-a-key
+          ANTHROPIC_BASE_URL: http://127.0.0.1:18766
+        run: |
+          set -o pipefail
+          bash runner/ralph/scripts/ci/agent_job.sh prd read/template read consumer/config/prd-generation-prompt.md 2>&1 |
+            tee "$RUNNER_TEMP/dry-run/prd.log"
+
+      - name: Turn the PRD into stories
+        run: bash runner/ralph/scripts/ci/agent_job.sh plan read/template
+
+      # dry run: as for the PRD, and a shorter timeout
+      - name: Run the loop
+        timeout-minutes: 30
+        env:
+          ANTHROPIC_API_KEY: dummy-not-a-key
+          ANTHROPIC_BASE_URL: http://127.0.0.1:18766
+        run: |
+          set -o pipefail
+          RALPH_INSTRUCTION=$(cat consumer/config/loop-instruction.md)
+          export RALPH_INSTRUCTION
+          bash runner/ralph/scripts/ci/agent_job.sh loop read/template 2 2>&1 |
+            tee "$RUNNER_TEMP/dry-run/loop.log"
+
+      - name: Pack the patch and the summary
+        if: ${{ !cancelled() }}
+        run: bash runner/ralph/scripts/ci/agent_job.sh pack read/template "$RUNNER_TEMP/candidate"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/candidate
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+      # dry run: this step is extra
+      - name: Check what the run showed
+        if: ${{ !cancelled() }}
+        run: python3 runner/scripts/agent_dry_run.py check "$RUNNER_TEMP/dry-run" "$RUNNER_TEMP/state" "$RUNNER_TEMP/candidate"
+
+  # dry run: the consumers' propose job up to the verdict. It has no write token and opens no PR.
+  judge:
+    needs: agent
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    cache-mode: none
+    steps:
+      - name: Check out the template for its check scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: judge
+          persist-credentials: false
+
+      - name: Check out the template again, to apply the patch to
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: subject
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/candidate
+
+      - name: Judge the patch
+        run: |
+          rc=0
+          bash judge/ralph/scripts/ci/check_candidate.sh "$RUNNER_TEMP/candidate" subject "$GITHUB_SHA" \
+            "$RUNNER_TEMP/checked.patch" > "$RUNNER_TEMP/check.log" 2>&1 || rc=$?
+          sed 's/^/| /' "$RUNNER_TEMP/check.log"  # the prefix keeps a line from being read as a workflow command
+          case $rc in
+            0) echo "- ok: the patch was accepted" >> "$GITHUB_STEP_SUMMARY" ;;
+            3) echo "::error::the patch is empty"; exit 1 ;;
+            *) echo "::error::the patch was rejected, see the log of this step"; exit 1 ;;
+          esac
