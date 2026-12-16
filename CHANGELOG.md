@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `AGENTS.md` is the only agent instruction file: the `CLAUDE.md` link to it is removed. Claude Code
+  loads `AGENTS.md` by itself from 2.1.277 on, and from 2.1.281 on in sessions with telemetry off
 - `docs/research/agentic-ci-hardening.md` records the first hosted dry run of the agent job (run 49745219656): what it showed, what is still untested, and that the sandboxed Bash can write outside the project. It also corrects the note on the Ubuntu 26.04 image, which already had `bubblewrap`
 - `.github/dependabot.yml` now matches the estate baseline's uv variant byte for byte. That variant took this repo's 7-day `cooldown` and now applies it to both entries, so `github-actions` version updates also wait 7 days. Security updates are not delayed: "The `cooldown` option is only available for *version* updates, not *security* updates" ([Dependabot options reference](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference)). The local header comments are replaced by the baseline's
 - Devcontainer Node feature pinned to `"version": "24"` (was the feature default, `lts`), so the dev environment matches the Node 24 estate target.

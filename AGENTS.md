@@ -67,6 +67,6 @@ Agents MUST NOT:
 
 ## Conventions
 
-- Agent config is AGENTS.md-only; CLAUDE.md is a symlink to this file.
+- Agent config is AGENTS.md-only: this file, with no CLAUDE.md next to it.
 - Claude Code plugins are configured in .claude/settings.json against the
   qte77-claude-code-plugins marketplace; shared rules live in .claude/rules/.
