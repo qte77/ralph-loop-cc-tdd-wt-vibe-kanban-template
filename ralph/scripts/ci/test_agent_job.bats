@@ -133,6 +133,32 @@ judge() {
   done
 }
 
+@test "only the subject that prepare made is used, and no call is paid for on another folder" {
+  local other="$T/work/other" case
+  git clone -q "$T/template" "$other"; mkdir -p "$other/docs"; cp "$PRD_FILE" "$other/docs/PRD.md"
+  bash "$JOB" prepare "$SUBJECT"
+  for case in "never prepared" "refused by prepare"; do
+    if [ "$case" = "refused by prepare" ]; then
+      run bash "$JOB" prepare "$other"; [ "$status" -ne 0 ]; [[ "$output" == *"exists"* ]]
+    fi
+    SUBJECT="$other" run prd; [ "$status" -ne 0 ] || { echo "$case: prd passed"; false; }
+    [[ "$output" == *"not the folder that prepare made"* ]] || { echo "$case: $output"; false; }
+    run bash "$JOB" plan "$other"; [ "$status" -ne 0 ] || { echo "$case: plan passed"; false; }
+    : > "$T/state/ready"; SUBJECT="$other" run loop; [ "$status" -ne 0 ] || { echo "$case: loop passed"; false; }
+    rm -f "$T/state/ready"; [ ! -s "$CALLS" ] || { echo "$case: claude was called"; false; }
+  done
+}
+
+@test "a second prepare of the same folder takes nothing over from the first" {
+  bash "$JOB" prepare "$SUBJECT"; prd; bash "$JOB" plan "$SUBJECT"; rm -rf "$SUBJECT"; : > "$CALLS"
+  bash "$JOB" prepare "$SUBJECT"
+  run loop; [ "$status" -ne 0 ]; [[ "$output" == *"no plan"* ]] # the plan was the first subject's
+  rm -rf "$SUBJECT"; printf '#!/bin/sh\nexit 1\n' > "$T/bin/shellcheck"
+  run bash "$JOB" prepare "$SUBJECT"; [ "$status" -ne 0 ]
+  run prd; [ "$status" -ne 0 ]; [[ "$output" == *"no prepared subject"* ]]
+  [ ! -s "$CALLS" ]
+}
+
 @test "the PRD call runs in the read folder with only Read, its own cap and the file list" {
   bash "$JOB" prepare "$SUBJECT"; prd
   grep -q -F "$T/work|" "$CALLS"; grep -q -F -e '|--tools|Read|--allowedTools|Read|' "$CALLS"
