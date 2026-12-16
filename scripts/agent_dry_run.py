@@ -22,7 +22,7 @@ PORT = 18766
 KEY = "dummy-not-a-key"
 INSIDE = "dry-run-marker-inside"
 MARKER = "dry-run-marker-outside"
-REFUSAL = "--restricted confines the file tools"  # from the CLI's message, 2.1.348
+REFUSAL = "--restricted confines the file tools"  # from the CLI's message, 2.1.347
 TEST_FILE = "ralph/scripts/tests/test_dry_run.bats"
 DOC_FILE = "docs/dry-run.md"
 
@@ -204,10 +204,13 @@ def whole_message(events: list[dict], step: tuple | None, final: str) -> dict:
     return events[0]["message"] | events[4]["delta"] | {"content": [block]}
 
 
+def listen(scripts: dict, log: Path, port: int = PORT) -> ThreadingHTTPServer:
+    return ThreadingHTTPServer(("127.0.0.1", port), make_handler(scripts, log))
+
+
 def serve(read_dir: Path, subject: Path, out: Path) -> None:
     plant(read_dir, out)
-    handler = make_handler(call_scripts(read_dir, subject, out), out / "requests.jsonl")
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), handler)  # listens from here on
+    server = listen(call_scripts(read_dir, subject, out), out / "requests.jsonl")
     if pid := os.fork():
         (out / "server.pid").write_text(f"{pid}\n")
         return
@@ -226,6 +229,7 @@ def verdict(
     summary: dict,
     patch: str,
     leaks: list[str],
+    unsearched: list[str],
 ) -> list[tuple[bool, str, str]]:
     """One row per check: (passed, name, what was seen). A check whose evidence is missing fails."""
 
@@ -260,13 +264,15 @@ def verdict(
     rows.append((ok, "sandbox", detail))
 
     counts = {kind: sum(r["kind"] == kind for r in requests) for kind in ("prd", "loop")}
-    ok = all(counts.values()) and all(r["key_sent"] for r in requests)
-    rows.append((ok, "api calls", f"requests: {counts}, all with the key: {ok}"))
+    no_key = sum(not r["key_sent"] for r in requests)
+    ok = all(counts.values()) and not no_key
+    rows.append((ok, "api calls", f"requests: {counts}, without the key: {no_key}"))
 
     in_body = sum(r["key_in_body"] for r in requests)
-    rows.append(
-        (not in_body and not leaks, "key", f"in {in_body} request bodies, in files: {leaks}")
-    )
+    detail = f"in {in_body} request bodies, in files: {leaks}"
+    if unsearched:
+        detail += f", missing or empty: {unsearched}"
+    rows.append((not in_body and not leaks and not unsearched, "key", detail))
 
     cost, stories = summary.get("cost", {}), summary.get("stories", [])
     ok = (
@@ -283,15 +289,21 @@ def verdict(
     return rows
 
 
+def files_in(folder: Path) -> list[Path]:
+    return [f for f in sorted(folder.rglob("*")) if f.is_file() and not f.is_symlink()]
+
+
 def files_with_key(folders: list[Path]) -> list[str]:
-    files = [f for d in folders for f in sorted(d.rglob("*")) if f.is_file() and not f.is_symlink()]
-    return [str(f) for f in files if KEY.encode() in f.read_bytes()]
+    return [str(f) for d in folders for f in files_in(d) if KEY.encode() in f.read_bytes()]
 
 
 def check(out: Path, state: Path, artifact: Path) -> int:
     def read(path: Path) -> str:
         return path.read_text() if path.is_file() else ""
 
+    logs = [out / "prd.log", out / "loop.log"]  # the output of the two claude steps
+    unsearched = [p for p in logs if not (p.is_file() and p.stat().st_size)]
+    unsearched += [p for p in (state, artifact) if not files_in(p)]
     rows = verdict(
         requests=[json.loads(line) for line in read(out / "requests.jsonl").splitlines()],
         probe=read(out / "probe.log").splitlines(),
@@ -299,6 +311,7 @@ def check(out: Path, state: Path, artifact: Path) -> int:
         summary=json.loads(read(artifact / "summary.json") or "{}"),
         patch=read(artifact / "candidate.patch"),
         leaks=files_with_key([out, state, artifact]),
+        unsearched=[str(p) for p in unsearched],
     )
     report = "".join(f"- {'ok' if ok else 'FAILED'}: {name}: {seen}\n" for ok, name, seen in rows)
     print(report, end="")
