@@ -104,6 +104,7 @@ judge() {
   [ "$(grep -v 'key=unset$' "$KEYS" | sort -u)" = "claude key=dummy-key" ]
   grep -q '^make key=unset$' "$KEYS"
   [ "$(grep -c -F '|1|' "$CALLS")" = 2 ]; [ "$(grep -c -F -e '--bare|--restricted|' "$CALLS")" = 2 ]
+  run ! grep -rlF dummy-key "$T/state" "$OUT"
 }
 
 @test "prepare leaves every tracked file alone: without a loop the verdict is no change" {
@@ -113,6 +114,49 @@ judge() {
   bash "$JOB" pack "$SUBJECT" "$OUT"
   run judge; [ "$status" -eq 3 ]
   jq -e '.loop_exit == null and .cost.calls == 0 and .stories == []' "$OUT/summary.json"
+}
+
+@test "prepare refuses a base whose own validation fails or takes too long, and no call is paid for" {
+  local case
+  for case in "shellcheck exit 1" "bats exit 127" "bats exec sleep 20"; do
+    rm -rf "$T/state" "$SUBJECT"; printf "#!/bin/sh\nexit 0\n" | tee "$T/bin/shellcheck" > "$T/bin/bats"
+    printf '#!/bin/sh\n%s\n' "${case#* }" > "$T/bin/${case%% *}"
+    RALPH_VALIDATION_TIMEOUT=5 run bash "$JOB" prepare "$SUBJECT"
+    [ "$status" -ne 0 ] || { echo "$case: prepare passed"; false; }
+    [[ "$output" == *"make validate"* ]] || { echo "$case: $output"; false; }
+    run prd; [ "$status" -ne 0 ] || { echo "$case: prd passed"; false; }
+    # Nor with a PRD and a plan that this run did not make, as in a state folder that was used before
+    mkdir -p "$SUBJECT/docs"; cp "$PRD_FILE" "$SUBJECT/docs/PRD.md"
+    run bash "$JOB" plan "$SUBJECT"; [ "$status" -ne 0 ] || { echo "$case: plan passed"; false; }
+    : > "$T/state/ready"; run loop; [ "$status" -ne 0 ] || { echo "$case: loop passed"; false; }
+    [ ! -s "$CALLS" ] || { echo "$case: claude was called"; false; }
+  done
+}
+
+@test "only the subject that prepare made is used, and no call is paid for on another folder" {
+  local other="$T/work/other" case
+  git clone -q "$T/template" "$other"; mkdir -p "$other/docs"; cp "$PRD_FILE" "$other/docs/PRD.md"
+  bash "$JOB" prepare "$SUBJECT"
+  for case in "never prepared" "refused by prepare"; do
+    if [ "$case" = "refused by prepare" ]; then
+      run bash "$JOB" prepare "$other"; [ "$status" -ne 0 ]; [[ "$output" == *"exists"* ]]
+    fi
+    SUBJECT="$other" run prd; [ "$status" -ne 0 ] || { echo "$case: prd passed"; false; }
+    [[ "$output" == *"not the folder that prepare made"* ]] || { echo "$case: $output"; false; }
+    run bash "$JOB" plan "$other"; [ "$status" -ne 0 ] || { echo "$case: plan passed"; false; }
+    : > "$T/state/ready"; SUBJECT="$other" run loop; [ "$status" -ne 0 ] || { echo "$case: loop passed"; false; }
+    rm -f "$T/state/ready"; [ ! -s "$CALLS" ] || { echo "$case: claude was called"; false; }
+  done
+}
+
+@test "a second prepare of the same folder takes nothing over from the first" {
+  bash "$JOB" prepare "$SUBJECT"; prd; bash "$JOB" plan "$SUBJECT"; rm -rf "$SUBJECT"; : > "$CALLS"
+  bash "$JOB" prepare "$SUBJECT"
+  run loop; [ "$status" -ne 0 ]; [[ "$output" == *"no plan"* ]] # the plan was the first subject's
+  rm -rf "$SUBJECT"; printf '#!/bin/sh\nexit 1\n' > "$T/bin/shellcheck"
+  run bash "$JOB" prepare "$SUBJECT"; [ "$status" -ne 0 ]
+  run prd; [ "$status" -ne 0 ]; [[ "$output" == *"no prepared subject"* ]]
+  [ ! -s "$CALLS" ]
 }
 
 @test "the PRD call runs in the read folder with only Read, its own cap and the file list" {
@@ -199,6 +243,30 @@ judge() {
   printf '#!/bin/sh\nexit 0\n' > "$T/bin/bwrap"
   echo 'exit 7' > "$T/runner/ralph/scripts/ralph.sh"; run loop; [ "$status" -eq 7 ]
   bash "$JOB" pack "$SUBJECT" "$OUT"; jq -e '.loop_exit == 7 and .cost.spent_usd == 1 and .cost.calls == 1' "$OUT/summary.json"
+}
+
+@test "after a loop no step gets the key again: it would load what the agent left in the subject" {
+  bash "$JOB" prepare "$SUBJECT"; prd; bash "$JOB" plan "$SUBJECT"; loop
+  mkdir -p "$SUBJECT/.scaffolds"; echo "echo loaded > '$T/adapter-loaded'" > "$SUBJECT/.scaffolds/ralph.sh"
+  : > "$CALLS"
+  run loop; [ "$status" -ne 0 ]; [[ "$output" == *"a loop has run"* ]]
+  # Nor does plan run the generator from the subject, which the agent may have changed
+  run prd; [ "$status" -ne 0 ]
+  run bash "$JOB" plan "$SUBJECT"; [ "$status" -ne 0 ]; [[ "$output" == *"a loop has run"* ]]
+  run loop; [ "$status" -ne 0 ]
+  [ ! -s "$CALLS" ]; [ ! -e "$T/adapter-loaded" ]
+}
+
+@test "pack takes only a full commit ID as the base" {
+  bash "$JOB" prepare "$SUBJECT"
+  local base
+  for base in "--output=$T/planted" "$BASE"$'\n'"--output=$T/planted" HEAD "${BASE:0:12}" "${BASE^^}" ""; do
+    printf '%s\n' "$base" > "$T/state/base"
+    run bash "$JOB" pack "$SUBJECT" "$OUT"
+    [ "$status" -ne 0 ] || { echo "'$base': pack passed"; false; }
+    [ ! -e "$T/planted" ]; [ ! -e "$OUT" ]
+  done
+  rm "$T/state/base"; run bash "$JOB" pack "$SUBJECT" "$OUT"; [ "$status" -ne 0 ]; [ ! -e "$OUT" ]
 }
 
 @test "pack copes with broken state files and refuses a used output folder" {
