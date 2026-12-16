@@ -10,8 +10,6 @@
 name: Agent Dry Run
 on:
   workflow_dispatch:
-  push: # temporary, removed before the review
-    branches: [ci/hosted-dry-run]
 
 permissions: {}
 
