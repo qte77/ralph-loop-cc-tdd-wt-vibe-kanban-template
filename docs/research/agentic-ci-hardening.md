@@ -444,9 +444,10 @@ out of its own environment and read the cost from the output stream. Those two c
    - `prepare` runs `make validate` once on the untouched subject, with the loop's timeout, and refuses a base that
      fails it. No story could pass there, and the calls would still cost money.
    - One loop per job. After it, `prd`, `plan` and `loop` refuse to run with the same state folder, because they would
-     run files that the agent left in the subject, some of them next to the key. They also refuse a subject that did
-     not pass `prepare`. This guards against a workflow mistake. It does not stop agent code, which can write that
-     folder.
+     run files that the agent left in the subject, some of them next to the key. They also refuse any
+     folder but the one that `prepare` made and validated. This guards against a workflow mistake. It does
+     not stop agent code, which can write that folder.
+   - So a job can't resume or retry a loop that stopped, whatever the reason. That takes a new job.
    - `pack` takes only a full commit ID as the base, because agent code can write the file that holds it.
    - `pack` runs after agent-made code has run, so its output is untrusted. The PR job decides.
    - The artifact holds committed work only. That includes commits of a story that failed; the PR text shows each
@@ -464,6 +465,7 @@ out of its own environment and read the cost from the output stream. Those two c
 - Steps in the agent job that install `bubblewrap`, `socat` and `bats`, all before `prepare`. CI mode does not start
   without the first two. `prepare` runs `make validate`, which fails without `bats` or `shellcheck`. GitHub's
   Ubuntu 24.04 image (20261129.29.1, its software list read 2026-12-15) has `shellcheck` and none of the other three.
+  The same holds for Ubuntu 26.04 (20261129.15.1), which `ubuntu-latest` was in this repo's BATS run of that day.
 - `timeout-minutes` with room for one more validation, the one in `prepare`.
 - The public inputs inside the folder that the PRD call may read. That call has only the Read tool, and
   `--restricted` confines it to its working folder.
@@ -476,7 +478,7 @@ out of its own environment and read the cost from the output stream. Those two c
   - `RALPH_INSTRUCTION`, to keep the stories inside the PR job's allow-list (3.5). Without it a story may write to
     `src/` or `tests/`, and the PR job then rejects the whole patch.
 - The state folder, the subject and the output folder outside the consumer's checkout. The state folder is never
-  uploaded: it holds the raw logs.
+  uploaded: it holds the raw logs. It must start empty, or `pack` can report an old loop's numbers.
 - Nothing after `loop` in the agent job is trusted (section 5). So no step after it gets a secret, the job has no
   outputs, and no output of `loop` or `pack` goes into `${{ }}`.
 - Dependabot `gitsubmodule` updates.

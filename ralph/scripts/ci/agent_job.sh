@@ -8,8 +8,9 @@
 #   agent_job.sh loop SUBJECT ITERATIONS             run ralph.sh in SUBJECT            (needs the key)
 #   agent_job.sh pack SUBJECT OUT_DIR                write candidate.patch and summary.json
 #
-# One loop per job: after it, prd, plan and loop refuse to run with the same state folder. This guards against a
-# workflow mistake, not against the agent, whose code can write that folder.
+# One loop per job: after it, prd, plan and loop refuse to run with the same state folder. They also refuse any
+# SUBJECT but the one that prepare made. This guards against a workflow mistake, not against the agent, whose
+# code can write that folder. The state folder must start empty, or pack can report an old loop's numbers.
 #
 # The scripts run from this checkout, the agent works on SUBJECT, a second one. READ_DIR is all that the PRD
 # call can read; it has no tool to list files, so the list is added to its prompt.
@@ -55,6 +56,7 @@ check_settings() {
 check_state() {
   [ ! -e "$state/loop_started" ] || die "$step: a loop has run with this state folder; start again in a new job"
   [ -s "$state/base" ] || die "$step: there is no prepared subject"
+  [ "$(cat "$state/subject")" = "$subject" ] || die "$step: $subject is not the folder that prepare made"
 }
 
 prepare() {
@@ -79,6 +81,7 @@ prepare() {
     tail -n 40 "$state/validate.log" >&2
     die "prepare: make validate fails on the untouched subject (exit code $rc, 124 is a timeout), see $state/validate.log"
   fi
+  printf '%s\n' "$subject" > "$state/subject"
   git -C "$subject" rev-parse HEAD > "$state/base"
 }
 
