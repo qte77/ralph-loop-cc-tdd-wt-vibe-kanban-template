@@ -249,6 +249,9 @@ paperverse run on 2026-12-16. Until then, treat signing here as unverified.
     `git commit --amend` (inferred, not probed). It rewrites a local commit and pushes nothing.
 - What the flags do (vendor docs and `claude --help`, read 2026-12-14 and 2026-12-15):
   - `--bare` skips auto-discovery of hooks, skills, MCP servers and `CLAUDE.md`.
+    `AGENTS.md` is not loaded either (CLI 2.1.349 against a fake API on localhost, 2026-12-16; the docs name
+    only `CLAUDE.md`). So rules that the loop must follow belong in the story template
+    (`ralph/docs/templates/story.prompt.md`) or in the steering instruction (`RALPH_INSTRUCTION`).
   - `--restricted` ignores the user, project and local settings files. Managed settings and `--settings`
     still apply. It replaces the `--setting-sources user` of the first design, which still loads
     `~/.claude/settings.json`.

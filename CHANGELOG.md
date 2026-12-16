@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `docs/research/agentic-ci-hardening.md`: with `--bare` the CLI does not load `AGENTS.md` either, so rules that the CI loop must follow belong in the story template or in `RALPH_INSTRUCTION`
 - `AGENTS.md` is the only agent instruction file: the `CLAUDE.md` link to it is removed. Claude Code
   loads `AGENTS.md` by itself from 2.1.277 on, and from 2.1.281 on in sessions with telemetry off
 - `docs/research/agentic-ci-hardening.md` records the first hosted dry run of the agent job (run 49745219656): what it showed, what is still untested, and that the sandboxed Bash can write outside the project. It also corrects the note on the Ubuntu 26.04 image, which already had `bubblewrap`
