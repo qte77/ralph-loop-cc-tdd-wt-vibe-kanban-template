@@ -65,6 +65,7 @@ jobs:
             /docs/learnings/
             /triage/cc-changelog/
 
+      # dry run: also the consumer commit and the runner image
       - name: Record the inputs
         run: |
           echo "RALPH_CI_STATE_DIR=$RUNNER_TEMP/state" >> "$GITHUB_ENV"
@@ -88,9 +89,11 @@ jobs:
           node "$RUNNER_TEMP/claude-code/node_modules/@anthropic-ai/claude-code/install.cjs"
           echo "$RUNNER_TEMP/claude-code/node_modules/.bin" >> "$GITHUB_PATH"
 
+      # dry run: the CLI version also goes into the summary
       - name: Check the tools
         run: |
-          claude --version | tee -a "$GITHUB_STEP_SUMMARY"
+          version=$(claude --version)
+          echo "- CLI: $version" | tee -a "$GITHUB_STEP_SUMMARY"
           bats --version
           shellcheck --version
 

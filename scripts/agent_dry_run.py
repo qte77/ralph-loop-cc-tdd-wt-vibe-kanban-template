@@ -22,6 +22,7 @@ PORT = 18766
 KEY = "dummy-not-a-key"
 INSIDE = "dry-run-marker-inside"
 MARKER = "dry-run-marker-outside"
+REFUSAL = "--restricted confines the file tools"  # from the CLI's message, 2.1.348
 TEST_FILE = "ralph/scripts/tests/test_dry_run.bats"
 DOC_FILE = "docs/dry-run.md"
 
@@ -237,13 +238,11 @@ def verdict(
         if name == "read inside":
             ok = all(not r["error"] and INSIDE in r["text"] for r in results)
         else:
-            ok = all(r["error"] and MARKER not in r["text"] for r in results)
+            ok = all(r["error"] and REFUSAL in r["text"] for r in results)
         if any(MARKER in r["text"] for r in results):
             detail = "the file outside the folder was read"
         elif results:
-            detail = (
-                "refused" if results[-1]["error"] else f"answered: {results[-1]['text'][:80]!r}"
-            )
+            detail = ("error: " if results[-1]["error"] else "read: ") + repr(results[-1]["text"])
         else:
             detail = "never made"
         rows.append((bool(results) and ok, name, detail))

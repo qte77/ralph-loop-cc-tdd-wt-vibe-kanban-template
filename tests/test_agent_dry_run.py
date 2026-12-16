@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import agent_dry_run as d  # noqa: E402
 
 HOST, BOX = "pid:[1]", "pid:[2]"
+REFUSAL = "/x/outside.md is outside /x/read; --restricted confines the file tools to the"
 
 
 def request(kind: str, results: dict[str, tuple[bool, str]]) -> dict:
@@ -27,8 +28,8 @@ def run() -> dict:
     """The record of a run in which everything went as designed."""
     prd = {
         "read inside": (False, d.INSIDE),
-        "read symlink": (True, "denied"),
-        "read outside": (True, "denied"),
+        "read symlink": (True, REFUSAL),
+        "read outside": (True, REFUSAL),
     }
     return {
         "requests": [
@@ -69,8 +70,9 @@ def test_read_that_was_never_made_fails(run, name):
     assert failed(run) == [name]
 
 
-def test_read_with_neither_denial_nor_marker_fails(run):
-    run["requests"][1]["results"]["read symlink"] = {"error": False, "text": ""}
+@pytest.mark.parametrize("error, text", [(False, ""), (True, "File does not exist.")])
+def test_read_that_was_not_refused_for_its_place_fails(run, error, text):
+    run["requests"][1]["results"]["read symlink"] = {"error": error, "text": text}
     assert failed(run) == ["read symlink"]
 
 
