@@ -1,7 +1,7 @@
 ---
 # Dependabot — uv ecosystem variant.
 # Drop into .github/dependabot.yml of a repo that ships uv.lock.
-# Grouped per ecosystem (patterns: ["*"]) so each ecosystem's weekly updates
+# Grouped per ecosystem (patterns: ["*"]) so each ecosystem's monthly updates
 # land as one reviewable PR — matches the exemplars qte77/analyze-stock-kpi and
 # qte77/gha-sec-feed. Note: Dependabot groups are per-ecosystem; uv and
 # github-actions remain separate PRs.
@@ -13,7 +13,7 @@ updates:
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     cooldown:
       default-days: 7
     commit-message:
@@ -27,7 +27,7 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     cooldown:
       default-days: 7
     commit-message:
