@@ -711,14 +711,19 @@ tests, then a code agent (Sonnet) writes the code and refactors. Each runs in
 its own session. The TDD checks and the red test lock apply as in single mode.
 
 - The code agent is not started if the test agent fails, makes no `[RED]`
-  commit or uses up the run's cost limit (CI mode).
+  commit, also commits `[GREEN]` or `[REFACTOR]`, or uses up the run's cost
+  limit (CI mode). `progress.txt` names the reason.
+- If an earlier attempt left a `[RED]` without a `[GREEN]`, the test agent
+  writes no new one. The story then stops after the test agent's call instead
+  of retrying; reset the story's commits by hand.
 - A story takes two calls, each under its own `RALPH_COST_LIMIT`.
 - `RALPH_MODEL` overrides both agents. Story complexity routing is not used.
 - STORY-000 runs with one agent.
 - The roles are prompt instructions, not permissions. The lock restores test
-  changes; nothing stops the test agent from writing implementation code.
-- `progress.txt` records the code agent's session id; the test agent's is in
-  the loop's output.
+  changes; nothing stops the test agent from changing implementation code in a
+  `[RED]` commit.
+- `progress.txt` records the session id of the last agent that ran: the test
+  agent's if the code agent was not started, otherwise the code agent's.
 
 ## TDD Verification
 
