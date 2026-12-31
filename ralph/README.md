@@ -716,6 +716,11 @@ its own session. The TDD checks and the red test lock apply as in single mode.
 - If an earlier attempt left a `[RED]` without a `[GREEN]`, the test agent
   writes no new one. The story then stops after the test agent's call instead
   of retrying; reset the story's commits by hand.
+- The lock point is the test agent's last `[RED]` commit, recorded when the
+  test agent returns. A `[RED]` commit from the code agent is not a lock point,
+  so its test changes are restored and the story stops. If the test agent's
+  commits are no longer in the history after the code agent (reset, amend or
+  rebase), the story stops with that reason.
 - A story takes two calls, each under its own `RALPH_COST_LIMIT`.
 - `RALPH_MODEL` overrides both agents. Story complexity routing is not used.
 - STORY-000 runs with one agent.
