@@ -251,9 +251,9 @@ echo 41 > answer; commit "feat(STORY-001): answer [RED] [GREEN]"'
 }
 
 @test "[GREEN], then a [RED] that only adds a note, then [GREEN] does not pass" {
-    story 'echo 42 > answer; commit "feat(STORY-001) [GREEN]"
-echo n > note; commit "test(STORY-001) [RED]"
-echo m >> note; commit "feat(STORY-001) [GREEN]"'
+    story 'echo 42 > answer; commit "feat(STORY-001): answer [GREEN]"
+echo n > note; commit "test(STORY-001): note [RED]"
+echo m >> note; commit "feat(STORY-001): note [GREEN]"'
     loop
     [ "$(status_of)" != passed ] || { echo "$output"; false; }
     [[ $output == *"[GREEN] before the first [RED]"* ]]
@@ -263,7 +263,7 @@ echo m >> note; commit "feat(STORY-001) [GREEN]"'
     story 'echo 42 > answer; commit "chore(STORY-001): mark done"'
     loop
     [ "$(status_of)" != passed ] || { echo "$output"; false; }
-    [[ $output == *"No [RED] commit in this run"* ]]
+    [[ $output == *"need 2+ (RED + GREEN)"* ]]
 }
 
 @test "verify fails when there is no lock commit" {
