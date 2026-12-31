@@ -9,6 +9,8 @@
 # Source order: common.sh → config.sh → adapter.sh → tdd_lock.sh
 #
 #   tdd_lock_begin                      before the story runs
+#   tdd_split_intact                    split mode, after the code agent: the test
+#                                       agent's commits are still in the history
 #   tdd_lock_start <story_id>           after it: find [RED], run its new tests
 #   tdd_lock_verify <story_id>          after green/blue and after every fix
 #                                       attempt; 0 unchanged, 1 changed and restored or no lock
@@ -18,6 +20,8 @@
 TDD_LOCK_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TDD_LOCK_COMMIT=""
 TDD_LOCK_BASE=""
+# Split mode: HEAD when the test agent returned; the lock is chosen up to it
+TDD_SPLIT_HEAD=""
 declare -gA TDD_LOCK_UNTRACKED=()
 TDD_LOCK_ERROR=""
 
@@ -89,11 +93,21 @@ tdd_lock_begin() {
     TDD_LOCK_COMMIT=""
     TDD_LOCK_ERROR=""
     TDD_LOCK_BASE=$(git rev-parse HEAD)
+    TDD_SPLIT_HEAD=""
     TDD_LOCK_UNTRACKED=()
     local entry
     while IFS= read -r -d '' entry; do
         TDD_LOCK_UNTRACKED["$entry"]=1
     done < <(_tdd_untracked)
+}
+
+# Split mode: the test agent's commits must still be in the history after the
+# code agent ran; a rewrite (reset, amend, rebase) could replace its tests
+tdd_split_intact() {
+    [ -n "$TDD_SPLIT_HEAD" ] || return 0
+    git merge-base --is-ancestor "$TDD_SPLIT_HEAD" HEAD && return 0
+    TDD_LOCK_ERROR="The test agent's commits are no longer in the history (${TDD_SPLIT_HEAD:0:7})"
+    return 1
 }
 
 # Run one test file in the current directory
@@ -191,7 +205,14 @@ tdd_lock_start() {
     local entry
 
     # One phase per commit. The lock point is the last [RED] commit before the
-    # first [GREEN] one.
+    # first [GREEN] one; in split mode, the last one the test agent made, so a
+    # [RED] commit from the code agent cannot become the lock.
+    local -A by_test_agent=()
+    if [ -n "$TDD_SPLIT_HEAD" ]; then
+        while IFS= read -r hash; do
+            by_test_agent["$hash"]=1
+        done < <(git rev-list "$TDD_LOCK_BASE..$TDD_SPLIT_HEAD")
+    fi
     TDD_LOCK_COMMIT=""
     while IFS=' ' read -r hash subject; do
         if [[ $subject =~ $marker.*$marker ]]; then
@@ -199,6 +220,7 @@ tdd_lock_start() {
             return 1
         fi
         if [[ $subject == *"[RED]"* ]] && ! $green; then
+            [ -z "$TDD_SPLIT_HEAD" ] || [ -n "${by_test_agent[$hash]:-}" ] || continue
             lock="$hash"
         elif [[ $subject == *"[GREEN]"* ]]; then
             if [ -z "$lock" ]; then

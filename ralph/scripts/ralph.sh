@@ -460,6 +460,9 @@ run_test_agent() {
         EXECUTE_ERROR="Run cost limit reached after the test agent"
         return 1
     fi
+    # Reason: the lock is chosen up to here, not from the code agent's commits
+    # shellcheck disable=SC2034  # TDD_SPLIT_HEAD is read by lib/tdd_lock.sh
+    TDD_SPLIT_HEAD=$(git rev-parse HEAD)
 }
 
 # Execute single story via Claude Code
@@ -875,6 +878,13 @@ main() {
                 log_progress "$iteration" "$story_id" "PASS" "Completed (dry-run, no validation)" "$STORY_SESSION_ID"
                 commit_story_state "$story_id" "dry-run completion (no validation)"
             else
+                # Split mode: the code agent must not have rewritten the test agent's commits
+                if ! tdd_split_intact; then
+                    log_error "TDD check failed: $TDD_LOCK_ERROR"
+                    stop_story "$iteration" "$story_id"
+                    continue
+                fi
+
                 # Verify TDD commits were made (capture return code without triggering set -e)
                 local tdd_check_result=0
                 check_tdd_commits "$story_id" "$commits_before" || tdd_check_result=$?
