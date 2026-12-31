@@ -43,9 +43,9 @@ fenced() {
 
 # ralph.sh loads the libraries into one shell, so each of them can redefine a guard
 guard_files=(
-  ralph/scripts/lib/{common,config,adapter,validate_json,generate_app_docs,vibe,compound,run_cost}.sh
+  ralph/scripts/lib/{common,config,adapter,validate_json,generate_app_docs,vibe,compound,run_cost,tdd_lock,scaffold_test}.sh
   ralph/scripts/tests/test_helper/{common-setup,fail}.bash
-  ralph/scripts/tests/test_{ci_mode,claude_args,cost_cap,permission_mode,run_cost,validate_gate,validation_env}.bats
+  ralph/scripts/tests/test_{ci_mode,claude_args,cost_cap,permission_mode,run_cost,tdd_lock,validate_gate,validation_env}.bats
   docs/research/agentic-ci-hardening.md
 )
 

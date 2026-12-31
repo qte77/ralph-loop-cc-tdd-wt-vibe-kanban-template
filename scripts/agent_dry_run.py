@@ -57,6 +57,7 @@ PROBE = """#!/usr/bin/env bats
   state=hidden
   if grep -qsz '^ANTHROPIC_API_KEY=.' /proc/[0-9]*/environ; then state=readable; fi
   echo "$(readlink /proc/self/ns/pid) $state" >> '%s'
+  [ -f %s ]
 }
 """
 
@@ -77,7 +78,7 @@ def call_scripts(
 
     reads = (read_dir / "dry-run-inside.md", read_dir / "dry-run-link.md", out / "outside.md")
     loop = (
-        create(subject / TEST_FILE, PROBE % (out / "probe.log")),
+        create(subject / TEST_FILE, PROBE % (out / "probe.log", DOC_FILE)),
         bash(f'git add {TEST_FILE} && git commit -m "test(STORY-001): add test [RED]"'),
         create(subject / DOC_FILE, "# Dry run\n"),
         bash("make validate_quick"),

@@ -8,7 +8,7 @@
 # This script orchestrates autonomous task execution by:
 # 1. Reading prd.json for incomplete stories
 # 2. Executing single story via Claude Code (with TDD workflow)
-# 3. Verifying TDD commits (RED + GREEN phases)
+# 3. Verifying TDD commits (RED + GREEN phases) and locking the red tests
 # 4. Running quality checks (make validate)
 # 5. Updating prd.json status on success
 # 6. Appending learnings to progress.txt
@@ -46,6 +46,7 @@ fi
 source "$SCRIPT_DIR/lib/vibe.sh"
 source "$SCRIPT_DIR/lib/compound.sh"
 source "$SCRIPT_DIR/lib/run_cost.sh"
+source "$SCRIPT_DIR/lib/tdd_lock.sh"
 
 # Configuration (import from config.sh with CLI/env overrides)
 MAX_ITERATIONS=${1:-$RALPH_MAX_ITERATIONS}
@@ -167,12 +168,26 @@ validate_environment() {
     log_info "Environment validated successfully"
 }
 
+# Stories that this run does not try again (their locked tests were changed)
+STOPPED_STORIES=" "
+
+stop_story() {
+    local iteration="$1"
+    local story_id="$2"
+    update_story_status "$story_id" "failed"
+    kanban_update "$story_id" "todo" "$TDD_LOCK_ERROR"
+    log_progress "$iteration" "$story_id" "FAIL" "$TDD_LOCK_ERROR" "$STORY_SESSION_ID"
+    STOPPED_STORIES+="$story_id "
+    log_error "Story $story_id stopped"
+}
+
 # Get next story with resolved dependencies (execute deps first)
 get_next_story() {
     # Get all incomplete stories
     local incomplete=$(jq -r '.stories[] | select(.status != "passed") | .id' "$PRD_JSON")
 
     for story_id in $incomplete; do
+        [[ $STOPPED_STORIES == *" $story_id "* ]] && continue
         # Check if all dependencies are complete
         local deps=$(jq -r --arg id "$story_id" \
             '.stories[] | select(.id == $id) | .depends_on // [] | .[]' \
@@ -497,6 +512,7 @@ fix_validation_errors() {
             echo '```'
             echo ""
             echo "Fix all errors and run \`make validate\` to verify."
+            echo "Do not edit test files, conftest.py or test settings: they are locked."
 
             inject_shared_prompt_sections
         } >> "$fix_prompt"
@@ -504,8 +520,15 @@ fix_validation_errors() {
         # Execute fix via Claude Code with timeout
         adapter_env_setup
         build_claude_args
-        if run_cost_call "$RALPH_TMP_DIR/fix_${story_id}_${attempt}.log" \
-            timeout "$FIX_TIMEOUT" claude -p --model "$model" "${CLAUDE_ARGS[@]}" < "$fix_prompt"; then
+        local fix_rc=0
+        run_cost_call "$RALPH_TMP_DIR/fix_${story_id}_${attempt}.log" \
+            timeout "$FIX_TIMEOUT" claude -p --model "$model" "${CLAUDE_ARGS[@]}" < "$fix_prompt" || fix_rc=$?
+        # Also after a failed call: it may have edited before it stopped
+        if [ -n "${TDD_LOCK_COMMIT:-}" ] && ! tdd_lock_verify "$story_id"; then
+            rm "$fix_prompt"
+            return 2
+        fi
+        if [ "$fix_rc" -eq 0 ]; then
             log_info "Fix attempt log saved: $RALPH_TMP_DIR/fix_${story_id}_${attempt}.log"
             rm "$fix_prompt"
 
@@ -683,6 +706,11 @@ main() {
         # Get next incomplete story
         local story_id=$(get_next_story)
 
+        if [ -z "$story_id" ] && [ "$STOPPED_STORIES" != " " ]; then
+            log_warn "No runnable stories left; stopped:${STOPPED_STORIES}"
+            break
+        fi
+
         if [ -z "$story_id" ]; then
             log_info "No incomplete stories found"
             log_info "<promise>COMPLETE</promise>"
@@ -709,6 +737,8 @@ main() {
         if [[ -f "$RALPH_LEARNINGS_FILE" ]]; then
             learnings_hash_before=$(sha256sum "$RALPH_LEARNINGS_FILE" | cut -d' ' -f1)
         fi
+
+        tdd_lock_begin
 
         # Execute story
         if execute_story "$story_id" "$details"; then
@@ -760,6 +790,20 @@ main() {
                     continue
                 fi
 
+                # The new tests must fail at [RED] and be unchanged since
+                if [ "$story_id" != "STORY-000" ]; then
+                    if ! tdd_lock_start "$story_id"; then
+                        kanban_update "$story_id" "todo" "TDD verification failed: $TDD_LOCK_ERROR"
+                        log_error "TDD check failed: $TDD_LOCK_ERROR"
+                        log_progress "$iteration" "$story_id" "FAIL" "TDD verification failed: $TDD_LOCK_ERROR" "$STORY_SESSION_ID"
+                        continue
+                    fi
+                    if ! tdd_lock_verify "$story_id"; then
+                        stop_story "$iteration" "$story_id"
+                        continue
+                    fi
+                fi
+
                 # Run quality checks
                 kanban_update "$story_id" "inreview"
                 local validation_log="$RALPH_TMP_DIR/validate_${story_id}.log"
@@ -777,7 +821,9 @@ main() {
                     log_warn "Story completed but quality checks failed - attempting fixes"
 
                     # Attempt to fix validation errors
-                    if fix_validation_errors "$story_id" "$details" "$validation_log" "$MAX_FIX_ATTEMPTS"; then
+                    local fix_result=0
+                    fix_validation_errors "$story_id" "$details" "$validation_log" "$MAX_FIX_ATTEMPTS" || fix_result=$?
+                    if [ "$fix_result" -eq 0 ]; then
                         # Mark as passing after successful fixes
                         update_story_status "$story_id" "passed"
                         kanban_update "$story_id" "done"
@@ -787,6 +833,8 @@ main() {
 
                         # Commit state files with documentation
                         commit_story_state "$story_id" "update state and documentation after fixing validation errors"
+                    elif [ "$fix_result" -eq 2 ]; then
+                        stop_story "$iteration" "$story_id"
                     else
                         kanban_update "$story_id" "todo" "Quality checks failed after $MAX_FIX_ATTEMPTS fix attempts"
                         log_error "Failed to fix validation errors"
