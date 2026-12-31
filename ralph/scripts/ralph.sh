@@ -27,6 +27,10 @@
 
 set -euo pipefail
 
+# The TDD checks name commits by hash: a replace ref made by an agent must not
+# change what git reads for them
+export GIT_NO_REPLACE_OBJECTS=1
+
 # Get script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
