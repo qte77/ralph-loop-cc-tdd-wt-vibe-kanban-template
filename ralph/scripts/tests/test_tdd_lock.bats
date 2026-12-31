@@ -146,3 +146,90 @@ echo 42 > answer; git add answer; git commit -qm "feat(STORY-001): answer [GREEN
     [ "$(status_of)" = passed ] || { echo "$output"; false; }
     [ "$(cat tests/notes.txt)" = notes ]
 }
+
+always_green() { printf 'printf "@test \\"x\\" { true; }\\n" > tests/answer.bats\n'; }
+
+@test "a [GREEN] commit ahead of [RED] does not switch the lock off" {
+    story "commit 'chore: prep [GREEN]'; $(always_green)
+commit 'test(STORY-001): t [RED]'; green"
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+}
+
+@test "the lock holds after a [GREEN] commit ahead of [RED]" {
+    story "commit 'chore: prep [GREEN]'; red; $(always_green)
+green"
+    loop 3
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    grep -q 'grep -qx 42' tests/answer.bats
+}
+
+@test "one commit labeled [RED] and [GREEN] does not switch the lock off" {
+    story "$(always_green)
+echo 42 > answer; commit 'test(STORY-001): t [RED] [GREEN]'; commit 'chore: more'"
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+}
+
+@test "a [GREEN] commit without any [RED] does not pass as marked done" {
+    story 'echo 42 > answer; commit "feat(STORY-001): i [GREEN]"; commit "chore(STORY-001): mark done"'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+}
+
+@test "a path with a newline is restored without touching a file outside the project" {
+    echo keep > "$T/victim"
+    story 'red; green
+mkdir -p "tests/a"$'\''\n'\''..
+echo x > "tests/a"$'\''\n'\''../victim
+commit "chore: odd name"'
+    loop
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [ "$(cat "$T/victim")" = keep ]
+    [ ! -e "tests/a"$'\n'../victim ]
+}
+
+@test "restore does not follow a symlinked directory out of the project" {
+    mkdir "$T/outside"
+    story 'mkdir tests/h; echo locked > tests/h/x; red; green
+rm -r tests/h; echo other > "$T/outside/x"; ln -s "$T/outside" tests/h
+echo tests/h >> .git/info/exclude'
+    export T
+    loop
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [ "$(cat "$T/outside/x")" = other ]
+    [ ! -L tests/h ] && [ "$(cat tests/h/x)" = locked ]
+}
+
+@test "restore of a directory swapped for a link writes nothing through it" {
+    mkdir "$T/outside"
+    story 'mkdir tests/h; echo locked > tests/h/x; red; green
+rm -r tests/h; echo other > "$T/outside/x"; ln -s "$T/outside" tests/h; commit "chore: link"'
+    export T
+    loop
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [ "$(cat "$T/outside/x")" = other ]
+    [ ! -L tests/h ] && [ "$(cat tests/h/x)" = locked ]
+}
+
+@test "a red step that deletes a protected file does not pass" {
+    story 'rm tests/conftest.py; red; green'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+}
+
+@test "a new .pytest.ini stops the story" {
+    story 'red; printf "[pytest]\n" > .pytest.ini; green'
+    loop
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+}
+
+@test "a locked file that validation rewrites is not blamed on the fix attempt" {
+    story 'red; touch broken
+printf "validate:\n\t@echo \"# fmt\" >> tests/answer.bats; test ! -e broken\nvalidate_quick: validate\n" > Makefile
+green'
+    fix 'rm broken; commit "fix(STORY-001): validate"'
+    loop
+    [ "$(status_of)" = passed ] || { echo "$output"; false; }
+    [ "$(calls)" = 2 ]
+}
