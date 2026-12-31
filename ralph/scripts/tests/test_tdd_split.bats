@@ -116,6 +116,40 @@ arg() { grep -A1 -xF -- "$2" "$SEEN/args.$1" | sed -n 2p; }
     tdd_story_commits() { echo "abc test(STORY-001): t [RED]"; }
     CLAUDE_ARGS=() RALPH_TEST_MODEL=opus RALPH_MODEL="" TDD_LOCK_BASE=x
     echo prompt > "$T/base"
-    run run_test_agent STORY-001 "$T/base"
-    [ "$status" -eq 1 ] || { echo "$output"; false; }
+    local rc=0
+    run_test_agent STORY-001 "$T/base" || rc=$?
+    [ "$rc" -eq 1 ]
+    [ "$EXECUTE_ERROR" = "Run cost limit reached after the test agent" ]
+}
+
+@test "split mode: a [RED] left by an earlier attempt stops the story after one test agent call" {
+    export RALPH_TDD_MODE=split
+    . "$LIB"
+    red
+    step 1 'true'
+    run bash ralph/scripts/ralph.sh 3
+    [ "$(calls)" = 1 ] || { echo "$output"; false; }
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [[ $output == *"earlier attempt left a [RED]"* ]] || { echo "$output"; false; }
+    grep -qF 'earlier attempt left a [RED]' ralph/docs/progress.txt
+}
+
+@test "split mode: a test agent that stops the story is logged with its own session and reason" {
+    export RALPH_TDD_MODE=split
+    step 1 'true'
+    loop
+    [ "$(tail -n 4 ralph/docs/progress.txt | grep '^Session: ')" = "Session: $(arg 1 --session-id)" ] \
+        || { cat ralph/docs/progress.txt; false; }
+    tail -n 2 ralph/docs/progress.txt | grep -qF 'Notes: Test agent made no [RED] commit' \
+        || { cat ralph/docs/progress.txt; false; }
+}
+
+@test "split mode: a test agent that also commits [GREEN] means no code agent" {
+    export RALPH_TDD_MODE=split
+    step 1 'red; green'
+    step 2 'true'
+    loop
+    [ "$(calls)" = 1 ] || { echo "$output"; false; }
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+    grep -qF 'Test agent made a [GREEN] or [REFACTOR] commit' ralph/docs/progress.txt
 }
