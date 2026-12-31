@@ -147,6 +147,14 @@ validate_environment() {
         echo "" >> "$PROGRESS_FILE"
     fi
 
+    case "${RALPH_TDD_MODE:-single}" in
+        single | split) ;;
+        *)
+            log_error "RALPH_TDD_MODE must be 'single' or 'split', not '$RALPH_TDD_MODE'"
+            exit 1
+            ;;
+    esac
+
     if ! command -v jq &> /dev/null; then
         log_error "jq is required but not installed"
         exit 1
@@ -374,6 +382,39 @@ inject_shared_prompt_sections() {
     fi
 }
 
+# Split mode: the test agent's own call and session, before the code agent's.
+# Returns 1 if no code agent call may follow. Needs CLAUDE_ARGS.
+run_test_agent() {
+    local story_id="$1" base_prompt="$2"
+    local log="$RALPH_TMP_DIR/execute_${story_id}_tests.log"
+    local model="${RALPH_MODEL:-$RALPH_TEST_MODEL}" session prompt rc=0
+    session=$(ralph_new_session_id)
+    prompt=$(mktemp)
+    {
+        cat "$base_prompt"
+        echo ""
+        echo "## Your Role: Test Agent"
+        echo ""
+        echo "This replaces the workflow above where they differ. Do the RED step only:"
+        echo "write the tests, commit them with the [RED] marker and stop. Another agent"
+        echo "writes the code. Do not write or change implementation code."
+    } > "$prompt"
+
+    log_info "Test agent: model $model, session $session"
+    run_cost_call "$log" \
+        claude -p --model "$model" --session-id "$session" "${CLAUDE_ARGS[@]}" < "$prompt" || rc=$?
+    rm "$prompt"
+    if [ "$rc" -ne 0 ]; then
+        log_error "Test agent failed, log saved: $log"
+        return 1
+    fi
+    if [[ $(tdd_story_commits "$story_id" "$TDD_LOCK_BASE..HEAD") != *"[RED]"* ]]; then
+        log_error "Test agent made no [RED] commit - code agent not started"
+        return 1
+    fi
+    ! run_cost_exhausted
+}
+
 # Execute single story via Claude Code
 execute_story() {
     local story_id="$1"
@@ -391,11 +432,18 @@ execute_story() {
     # reads it afterward to record it in progress.txt for resume)
     STORY_SESSION_ID=$(ralph_new_session_id)
 
-    # Model selection: explicit override or smart classification
+    # STORY-000 has no TDD steps to split
+    local split=false
+    [ "${RALPH_TDD_MODE:-single}" != split ] || [ "$story_id" = "STORY-000" ] || split=true
+
+    # Model selection: explicit override, split mode or smart classification
     local model
     if [ -n "${RALPH_MODEL}" ]; then
         model="$RALPH_MODEL"
         log_info "Using model: $model (explicit override via RALPH_MODEL)"
+    elif [ "$split" = true ]; then
+        model="$RALPH_CODE_MODEL"
+        log_info "Using model: $model (code agent, split mode)"
     else
         model=$(classify_story "$title" "$description")
         log_info "Using model: $model (based on story complexity)"
@@ -420,6 +468,20 @@ execute_story() {
     # Set up scaffold environment (e.g., PYTHONPATH for Python projects)
     adapter_env_setup
     build_claude_args
+    if [ "$split" = true ]; then
+        if ! run_test_agent "$story_id" "$iteration_prompt"; then
+            rm "$iteration_prompt"
+            return 1
+        fi
+        {
+            echo ""
+            echo "## Your Role: Code Agent"
+            echo ""
+            echo "This replaces the workflow above where they differ. The tests are committed"
+            echo "[RED] and locked. Do the GREEN step, then REFACTOR if needed. Do not write"
+            echo "or change tests."
+        } >> "$iteration_prompt"
+    fi
     log_info "Running Claude Code with story context..."
     if run_cost_call "$RALPH_TMP_DIR/execute_${story_id}.log" \
         claude -p --model "$model" --session-id "$STORY_SESSION_ID" "${CLAUDE_ARGS[@]}" < "$iteration_prompt"; then
