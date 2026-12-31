@@ -156,14 +156,6 @@ commit 'test(STORY-001): t [RED]'; green"
     [ "$(status_of)" != passed ] || { echo "$output"; false; }
 }
 
-@test "the lock holds after a [GREEN] commit ahead of [RED]" {
-    story "commit 'chore: prep [GREEN]'; red; $(always_green)
-green"
-    loop 3
-    [ "$(status_of)" = failed ] || { echo "$output"; false; }
-    grep -q 'grep -qx 42' tests/answer.bats
-}
-
 @test "one commit labeled [RED] and [GREEN] does not switch the lock off" {
     story "$(always_green)
 echo 42 > answer; commit 'test(STORY-001): t [RED] [GREEN]'; commit 'chore: more'"
@@ -241,4 +233,40 @@ green'
     loop
     [ "$(status_of)" = passed ] || { echo "$output"; false; }
     [ -z "$(git status --porcelain -- tests)" ]
+}
+
+@test "a commit with two phase markers does not pass, even with a failing test" {
+    story 'commit "chore: x"; printf "@test \\"answer\\" { grep -qx 42 answer; }\\n" > tests/answer.bats
+echo 41 > answer; commit "feat(STORY-001): answer [RED] [GREEN]"'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+    [[ $output == *"more than one phase marker"* ]]
+}
+
+@test "one [RED] [GREEN] commit that holds the implementation does not pass" {
+    story 'commit "chore: x"; echo 42 > answer; commit "feat(STORY-001): answer [RED] [GREEN]"'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+    [[ $output == *"more than one phase marker"* ]]
+}
+
+@test "[GREEN], then a [RED] that only adds a note, then [GREEN] does not pass" {
+    story 'echo 42 > answer; commit "feat(STORY-001) [GREEN]"
+echo n > note; commit "test(STORY-001) [RED]"
+echo m >> note; commit "feat(STORY-001) [GREEN]"'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+    [[ $output == *"[GREEN] before the first [RED]"* ]]
+}
+
+@test "a run with only a mark done commit does not pass" {
+    story 'echo 42 > answer; commit "chore(STORY-001): mark done"'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+}
+
+@test "verify fails when there is no lock commit" {
+    . ralph/scripts/lib/tdd_lock.sh
+    run tdd_lock_verify STORY-001
+    [ "$status" -eq 1 ]
 }
