@@ -263,10 +263,20 @@ echo m >> note; commit "feat(STORY-001) [GREEN]"'
     story 'echo 42 > answer; commit "chore(STORY-001): mark done"'
     loop
     [ "$(status_of)" != passed ] || { echo "$output"; false; }
+    [[ $output == *"No [RED] commit in this run"* ]]
 }
 
 @test "verify fails when there is no lock commit" {
     . ralph/scripts/lib/tdd_lock.sh
     run tdd_lock_verify STORY-001
     [ "$status" -eq 1 ]
+}
+
+@test "a symlinked test file does not pass" {
+    story 'mkdir checks; printf "@test \\"answer\\" { grep -qx 42 answer; }\\n" > checks/answer_check
+ln -s ../checks/answer_check tests/answer.bats; commit "test(STORY-001): answer [RED]"
+printf "@test \\"x\\" { true; }\\n" > checks/answer_check; green'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+    [[ $output == *"symbolic link"*"tests/answer.bats"* ]]
 }
