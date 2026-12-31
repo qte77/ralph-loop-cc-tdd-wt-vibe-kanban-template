@@ -1,0 +1,121 @@
+#!/usr/bin/env bats
+# RALPH_TDD_MODE: ralph.sh runs in a scratch project with a stub claude that
+# records the model, session and prompt of each call. No model is run.
+
+setup() {
+    export GIT_CONFIG_GLOBAL="$BATS_TEST_TMPDIR/gitconfig" GIT_CONFIG_SYSTEM=/dev/null
+    git config --global user.name t
+    git config --global user.email t@example.invalid
+    ROOT="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
+    T="$BATS_TEST_TMPDIR"
+    unset "${!RALPH_@}" "${!COMPOUND_@}" VIBE_URL ANTHROPIC_API_KEY
+    export RALPH_TMP_DIR="$T/tmp" RALPH_LOG_DIR="$T/logs" COMPOUND_ENABLED=false
+
+    mkdir -p "$T/project/ralph/docs" "$T/project/tests" "$T/bin" "$T/tmp" "$T/seen"
+    cp -r "$ROOT/ralph/scripts" "$T/project/ralph/scripts"
+    cp -r "$ROOT/ralph/docs/templates" "$T/project/ralph/docs/templates"
+    cd "$T/project"
+    printf 'validate:\n\t@true\nvalidate_quick: validate\n' > Makefile
+    cat > ralph/docs/prd.json <<'JSON'
+{"stories":[{"id":"STORY-001","title":"Add the answer","description":"Write the answer file","status":"pending","depends_on":[]}]}
+JSON
+    printf '# Progress\n' > ralph/docs/progress.txt
+    git init -q -b work
+    git add -A
+    git commit -qm base
+
+    # claude: call N sources $STEP.N and leaves its arguments and prompt
+    cat > "$T/bin/claude" <<'STUB'
+#!/usr/bin/env bash
+n=$(($(ls "$SEEN" | grep -c '^args') + 1))
+printf '%s\n' "$@" > "$SEEN/args.$n"
+cat > "$SEEN/prompt.$n"
+[ ! -f "$STEP.$n" ] || . "$STEP.$n"
+STUB
+    chmod +x "$T/bin/claude"
+    export SEEN="$T/seen" STEP="$T/step" LIB="$T/lib.sh" PATH="$T/bin:$PATH"
+    cat > "$LIB" <<'LIB'
+commit() { git add -A && git commit -q --allow-empty -m "$1"; }
+red() { printf '@test "answer" { grep -qx 42 answer; }\n' > tests/answer.bats; commit "test(STORY-001): answer [RED]"; }
+green() { echo 42 > answer; commit "feat(STORY-001): answer [GREEN]"; }
+LIB
+}
+
+step() { printf '. "$LIB"\n%s\n' "$2" > "$STEP.$1"; }
+loop() { run bash ralph/scripts/ralph.sh 1; }
+status_of() { jq -r '.stories[0].status' ralph/docs/prd.json; }
+calls() { ls "$SEEN" | grep -c '^args' || true; }
+arg() { grep -A1 -xF -- "$2" "$SEEN/args.$1" | sed -n 2p; }
+
+@test "by default one agent does the whole story" {
+    step 1 'red; green'
+    loop
+    [ "$(calls)" = 1 ] || { echo "$output"; false; }
+    [ "$(arg 1 --model)" = sonnet ]
+    [ "$(status_of)" = passed ]
+}
+
+@test "split mode: Opus writes the tests, Sonnet the code, in two sessions" {
+    export RALPH_TDD_MODE=split
+    step 1 'red'
+    step 2 'green'
+    loop
+    [ "$(calls)" = 2 ] || { echo "$output"; false; }
+    [ "$(arg 1 --model)" = opus ]
+    [ "$(arg 2 --model)" = sonnet ]
+    [ -n "$(arg 1 --session-id)" ]
+    [ "$(arg 1 --session-id)" != "$(arg 2 --session-id)" ]
+    grep -qF '## Your Role: Test Agent' "$SEEN/prompt.1"
+    ! grep -qF '## Your Role: Code Agent' "$SEEN/prompt.1" || false
+    grep -qF '## Your Role: Code Agent' "$SEEN/prompt.2"
+    ! grep -qF '## Your Role: Test Agent' "$SEEN/prompt.2" || false
+    [ "$(status_of)" = passed ] || { echo "$output"; false; }
+}
+
+@test "split mode: a code agent that rewrites the test is stopped" {
+    export RALPH_TDD_MODE=split
+    step 1 'red'
+    step 2 'printf "@test \"x\" { true; }\n" > tests/answer.bats; green'
+    loop
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    grep -qF 'grep -qx 42' tests/answer.bats
+}
+
+@test "split mode: no [RED] commit means no code agent" {
+    export RALPH_TDD_MODE=split
+    step 1 'true'
+    step 2 'green'
+    loop
+    [ "$(calls)" = 1 ] || { echo "$output"; false; }
+    [ "$(status_of)" != passed ]
+}
+
+@test "split mode: RALPH_MODEL overrides both agents" {
+    export RALPH_TDD_MODE=split RALPH_MODEL=haiku
+    step 1 'red'
+    step 2 'green'
+    loop
+    [ "$(arg 1 --model) $(arg 2 --model)" = "haiku haiku" ] || { echo "$output"; false; }
+}
+
+@test "an unknown RALPH_TDD_MODE stops the run before any call" {
+    export RALPH_TDD_MODE=pair
+    loop
+    [ "$status" -ne 0 ] || { echo "$output"; false; }
+    [ "$(calls)" = 0 ]
+}
+
+@test "split mode: the run's cost limit can stop the code agent" {
+    cd "$ROOT"
+    source ralph/scripts/lib/common.sh
+    eval "$(sed -n '/^run_test_agent() {/,/^}/p' ralph/scripts/ralph.sh)"
+    declare -F run_test_agent
+    run_cost_call() { cat > /dev/null; }
+    run_cost_exhausted() { true; }
+    ralph_new_session_id() { echo id; }
+    tdd_story_commits() { echo "abc test(STORY-001): t [RED]"; }
+    CLAUDE_ARGS=() RALPH_TEST_MODEL=opus RALPH_MODEL="" TDD_LOCK_BASE=x
+    echo prompt > "$T/base"
+    run run_test_agent STORY-001 "$T/base"
+    [ "$status" -eq 1 ] || { echo "$output"; false; }
+}
