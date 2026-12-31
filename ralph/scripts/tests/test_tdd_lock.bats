@@ -233,3 +233,12 @@ green'
     [ "$(status_of)" = passed ] || { echo "$output"; false; }
     [ "$(calls)" = 2 ]
 }
+
+@test "a locked file that passing validation rewrites is restored" {
+    story 'red
+printf "validate:\n\t@echo \"# fmt\" >> tests/answer.bats\n" > Makefile
+green'
+    loop
+    [ "$(status_of)" = passed ] || { echo "$output"; false; }
+    [ -z "$(git status --porcelain -- tests)" ]
+}
