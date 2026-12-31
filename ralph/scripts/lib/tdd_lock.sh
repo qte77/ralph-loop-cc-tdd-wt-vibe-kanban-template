@@ -11,6 +11,8 @@
 #   tdd_lock_begin                      before the story runs
 #   tdd_split_intact                    split mode, after the code agent: the test
 #                                       agent's commits are still in the history
+#   tdd_split_restore <story_id>        split mode, an attempt that failed: put
+#                                       back tests the code agent changed
 #   tdd_lock_start <story_id>           after it: find [RED], run its new tests
 #   tdd_lock_verify <story_id>          after green/blue and after every fix
 #                                       attempt; 0 unchanged, 1 changed and restored or no lock
@@ -108,6 +110,20 @@ tdd_split_intact() {
     git merge-base --is-ancestor "$TDD_SPLIT_HEAD" HEAD && return 0
     TDD_LOCK_ERROR="The test agent's commits are no longer in the history (${TDD_SPLIT_HEAD:0:7})"
     return 1
+}
+
+# Split mode, a failed attempt: the locked files are compared with the test
+# agent's last [RED] commit and restored, so the next attempt does not start
+# from tests the code agent changed. 0 unchanged or nothing to compare, 1 restored
+tdd_split_restore() {
+    local story_id="$1" hash subject lock=""
+    [ -n "$TDD_SPLIT_HEAD" ] || return 0
+    while IFS=' ' read -r hash subject; do
+        [[ $subject == *"[RED]"* ]] && lock="$hash"
+    done < <(tdd_story_commits "$story_id" "$TDD_LOCK_BASE..$TDD_SPLIT_HEAD")
+    [ -n "$lock" ] || return 0
+    TDD_LOCK_COMMIT="$lock"
+    tdd_lock_verify "$story_id"
 }
 
 # Run one test file in the current directory

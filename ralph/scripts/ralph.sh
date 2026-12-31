@@ -195,6 +195,13 @@ stop_story() {
     log_error "Story $story_id stopped"
 }
 
+# Split mode, an attempt that failed: if the code agent changed the locked
+# tests, restore them and stop the story (returns 0); else return 1
+stop_if_split_tests_changed() {
+    tdd_split_restore "$2" && return 1
+    stop_story "$1" "$2"
+}
+
 # Get next story with resolved dependencies (execute deps first)
 get_next_story() {
     # Get all incomplete stories
@@ -912,6 +919,7 @@ main() {
                     fi
                 elif [ $tdd_check_result -ne 0 ]; then
                     # TDD verification failed
+                    stop_if_split_tests_changed "$iteration" "$story_id" && continue
                     kanban_update "$story_id" "todo" "TDD verification failed: $TDD_ERROR_MSG"
                     log_progress "$iteration" "$story_id" "FAIL" "TDD verification failed: $TDD_ERROR_MSG" "$STORY_SESSION_ID"
                     continue
@@ -920,8 +928,9 @@ main() {
                 # The new tests must fail at [RED] and be unchanged since
                 if [ "$story_id" != "STORY-000" ]; then
                     if ! tdd_lock_start "$story_id"; then
-                        kanban_update "$story_id" "todo" "TDD verification failed: $TDD_LOCK_ERROR"
                         log_error "TDD check failed: $TDD_LOCK_ERROR"
+                        stop_if_split_tests_changed "$iteration" "$story_id" && continue
+                        kanban_update "$story_id" "todo" "TDD verification failed: $TDD_LOCK_ERROR"
                         log_progress "$iteration" "$story_id" "FAIL" "TDD verification failed: $TDD_LOCK_ERROR" "$STORY_SESSION_ID"
                         continue
                     fi
@@ -973,7 +982,7 @@ main() {
             fi
         elif [ $execute_rc -eq 2 ]; then
             stop_story "$iteration" "$story_id" "$EXECUTE_ERROR"
-        else
+        elif ! stop_if_split_tests_changed "$iteration" "$story_id"; then
             kanban_update "$story_id" "todo" "Story execution failed - ${EXECUTE_ERROR:-Claude returned error}"
             log_error "Story execution failed"
             log_progress "$iteration" "$story_id" "FAIL" "${EXECUTE_ERROR:-Execution error}" "$STORY_SESSION_ID"
