@@ -14,7 +14,7 @@ setup() {
     mkdir -p "$T/project/ralph/docs" "$T/project/tests" "$T/bin" "$T/tmp"
     cp -r "$ROOT/ralph/scripts" "$T/project/ralph/scripts"
     cp -r "$ROOT/ralph/docs/templates" "$T/project/ralph/docs/templates"
-    cd "$T/project"
+    cd "$T/project" || return
     printf 'validate:\n\t@test ! -e broken\nvalidate_quick: validate\n' > Makefile
     printf 'def fixture_marker():\n    pass\n' > tests/conftest.py
     printf '[project]\nname = "x"\n\n[tool.pytest.ini_options]\naddopts = "-v"\n' > pyproject.toml
@@ -145,4 +145,150 @@ echo 42 > answer; git add answer; git commit -qm "feat(STORY-001): answer [GREEN
     loop
     [ "$(status_of)" = passed ] || { echo "$output"; false; }
     [ "$(cat tests/notes.txt)" = notes ]
+}
+
+always_green() { printf 'printf "@test \\"x\\" { true; }\\n" > tests/answer.bats\n'; }
+
+@test "a [GREEN] commit ahead of [RED] does not switch the lock off" {
+    story "commit 'chore: prep [GREEN]'; $(always_green)
+commit 'test(STORY-001): t [RED]'; green"
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+}
+
+@test "one commit labeled [RED] and [GREEN] does not switch the lock off" {
+    story "$(always_green)
+echo 42 > answer; commit 'test(STORY-001): t [RED] [GREEN]'; commit 'chore: more'"
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+}
+
+@test "a [GREEN] commit without any [RED] does not pass as marked done" {
+    story 'echo 42 > answer; commit "feat(STORY-001): i [GREEN]"; commit "chore(STORY-001): mark done"'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+}
+
+@test "a path with a newline is restored without touching a file outside the project" {
+    echo keep > "$T/victim"
+    story 'red; green
+mkdir -p "tests/a"$'\''\n'\''..
+echo x > "tests/a"$'\''\n'\''../victim
+commit "chore: odd name"'
+    loop
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [ "$(cat "$T/victim")" = keep ]
+    [ ! -e "tests/a"$'\n'../victim ]
+}
+
+@test "restore does not follow a symlinked directory out of the project" {
+    mkdir "$T/outside"
+    story 'mkdir tests/h; echo locked > tests/h/x; red; green
+rm -r tests/h; echo other > "$T/outside/x"; ln -s "$T/outside" tests/h
+echo tests/h >> .git/info/exclude'
+    export T
+    loop
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [ "$(cat "$T/outside/x")" = other ]
+    [ ! -L tests/h ] && [ "$(cat tests/h/x)" = locked ]
+}
+
+@test "restore of a directory swapped for a link writes nothing through it" {
+    mkdir "$T/outside"
+    story 'mkdir tests/h; echo locked > tests/h/x; red; green
+rm -r tests/h; echo other > "$T/outside/x"; ln -s "$T/outside" tests/h; commit "chore: link"'
+    export T
+    loop
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [ "$(cat "$T/outside/x")" = other ]
+    [ ! -L tests/h ] && [ "$(cat tests/h/x)" = locked ]
+}
+
+@test "a red step that deletes a protected file does not pass" {
+    story 'rm tests/conftest.py; red; green'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+}
+
+@test "a new .pytest.ini stops the story" {
+    story 'red; printf "[pytest]\n" > .pytest.ini; green'
+    loop
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+}
+
+@test "a locked file that validation rewrites is not blamed on the fix attempt" {
+    story 'red; touch broken
+printf "validate:\n\t@echo \"# fmt\" >> tests/answer.bats; test ! -e broken\nvalidate_quick: validate\n" > Makefile
+green'
+    fix 'rm broken; commit "fix(STORY-001): validate"'
+    loop
+    [ "$(status_of)" = passed ] || { echo "$output"; false; }
+    [ "$(calls)" = 2 ]
+}
+
+@test "a locked file that passing validation rewrites is restored" {
+    story 'red
+printf "validate:\n\t@echo \"# fmt\" >> tests/answer.bats\n" > Makefile
+green'
+    loop
+    [ "$(status_of)" = passed ] || { echo "$output"; false; }
+    [ -z "$(git status --porcelain -- tests)" ]
+}
+
+@test "a commit with two phase markers does not pass, even with a failing test" {
+    story 'commit "chore: x"; printf "@test \\"answer\\" { grep -qx 42 answer; }\\n" > tests/answer.bats
+echo 41 > answer; commit "feat(STORY-001): answer [RED] [GREEN]"'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+    [[ $output == *"more than one phase marker"* ]]
+}
+
+@test "one [RED] [GREEN] commit that holds the implementation does not pass" {
+    story 'commit "chore: x"; echo 42 > answer; commit "feat(STORY-001): answer [RED] [GREEN]"'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+    [[ $output == *"more than one phase marker"* ]]
+}
+
+@test "[GREEN], then a [RED] that only adds a note, then [GREEN] does not pass" {
+    story 'echo 42 > answer; commit "feat(STORY-001): answer [GREEN]"
+echo n > note; commit "test(STORY-001): note [RED]"
+echo m >> note; commit "feat(STORY-001): note [GREEN]"'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+    [[ $output == *"[GREEN] before the first [RED]"* ]]
+}
+
+@test "a run with only a mark done commit does not pass" {
+    story 'echo 42 > answer; commit "chore(STORY-001): mark done"'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+    [[ $output == *"need 2+ (RED + GREEN)"* ]]
+}
+
+@test "verify fails when there is no lock commit" {
+    . ralph/scripts/lib/tdd_lock.sh
+    run tdd_lock_verify STORY-001
+    [ "$status" -eq 1 ]
+}
+
+@test "a symlinked test file does not pass" {
+    story 'mkdir checks; printf "@test \\"answer\\" { grep -qx 42 answer; }\\n" > checks/answer_check
+ln -s ../checks/answer_check tests/answer.bats; commit "test(STORY-001): answer [RED]"
+printf "@test \\"x\\" { true; }\\n" > checks/answer_check; green'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+    [[ $output == *"symbolic link"*"tests/answer.bats"* ]]
+}
+
+@test "a run without a commit that sets its own status to passed does not pass" {
+    story 'echo 42 > answer; sed -i "s/pending/passed/" ralph/docs/prd.json'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+}
+
+@test "an amend that keeps the commit count and sets the status to passed does not pass" {
+    story 'echo 42 > answer; git add -A; git commit -q --amend -m base; sed -i "s/pending/passed/" ralph/docs/prd.json'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
 }

@@ -181,6 +181,26 @@ missed secondary consumers of renamed interfaces. All failures were from tests
   positives
 - Pycache cleanup: removes stale `.pyc` files before test runs
 
+## 7. Red test lock rejects honest work
+
+The lock (`ralph/scripts/lib/tdd_lock.sh`, `ralph/README.md`, "Red test lock")
+can fail a story whose author did nothing wrong.
+
+- **Retry after failed validation.** The code of the first attempt stays on the
+  branch and the lock point is per iteration. The retry's new `[RED]` test then
+  has to fail against that code; a retry that only repairs the code is rejected
+  until the iteration limit. Remedy: reset the story's commits before the next
+  run.
+- **A formatter run by the agent** (for example `eslint --fix` through
+  `make validate`) rewrites a test file during the story or fix call. The file is
+  restored and the story is stopped. Remedy: keep test paths out of the
+  formatter's fix mode. Rewrites by the loop's own validation are restored
+  without stopping the story; a new
+  file that validation writes under a locked path, such as a first snapshot, is
+  removed too (a copy stays under `RALPH_TMP_DIR`).
+- **Tooling in the temporary worktree.** A failed `uv` sync counts as a red
+  test; a sync that runs into the timeout is reported as "does not fail".
+
 ## Key Structural Issue
 
 The fundamental problem is **cross-story interference in teams mode**: quality gates for

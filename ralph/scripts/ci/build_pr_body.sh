@@ -14,7 +14,7 @@ export LC_ALL=C.UTF-8
 subject=$1 summary=$2 base=$3 patch_path=$4 run_url=$5 out=$6
 max_diff=30000 max_stories=8000 max_body=65536 # bytes; GitHub's limit for a PR body is 65536 characters
 # A file belongs to the CI guards if it names one of these before or after the change, or is on the list
-guard='RALPH_CI_|ralph_ci_|RALPH_PERMISSION_MODE|claude_(ci|permission|budget)_flags|COST_LIMIT|run_cost|ralph_refuse_ci_mode|ENV_SCRUB|check_candidate|build_pr_body'
+guard='RALPH_CI_|ralph_ci_|RALPH_PERMISSION_MODE|claude_(ci|permission|budget)_flags|COST_LIMIT|run_cost|ralph_refuse_ci_mode|ENV_SCRUB|check_candidate|build_pr_body|tdd_lock'
 
 g() { git -C "$subject" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.quotePath=true -c diff.ignoreSubmodules=none "$@"; }
 

@@ -743,22 +743,60 @@ Skipped for STORY-000 (foundation story — see `ralph.sh`'s
 
 `ralph/scripts/lib/tdd_lock.sh`, after the commit checks:
 
+- One phase per commit: a subject with more than one phase marker is rejected.
+  The lock point is the last `[RED]` commit before the first `[GREEN]` one. A run
+  that adds to the commit count but has no `[RED]` commit is rejected (also one
+  with only a "mark done" commit), as is one with a `[GREEN]` before the first
+  `[RED]`, and one that deletes (or renames) a locked file up to the lock point.
+  A symbolic link at a locked path in the `[RED]` commit is rejected, because
+  only the link itself could be compared.
 - Each test file that the story added or changed up to its `[RED]` commit is run
   on that commit, in a temporary worktree, and must fail. `*.bats` files run with
   `bats`; other files with the scaffold adapter's `_scaffold_test <file>`, and
   `*.py` files without one with `uv run pytest` or `python3 -m pytest`. A file
   with no runner does not count as failing.
-- From then on test files, everything under `tests/`, `conftest.py`, the test
-  settings files and the pytest and coverage tables of `pyproject.toml` are
-  locked at that commit. Later commits and the working tree are compared after
+- From then on test files, everything under `tests/`, `test/` or `__tests__/`,
+  `conftest.py`, the test settings files and the pytest and coverage tables of
+  `pyproject.toml` are locked at that commit. Later commits and the working tree are compared after
   the story call and after every fix attempt. A change is restored (a copy stays
   under `RALPH_TMP_DIR`), the story is marked `failed` and this run does not try
   it again.
+- A locked file that validation itself changed (a formatter with `--fix`, a
+  generated file under `tests/`) is restored before the next fix call and after
+  the last validation run, and the story goes on. A copy stays under
+  `RALPH_TMP_DIR`.
 
-Limits: the check is per test file, not per test case. A test that fails at
-`[RED]` for a reason other than the missing code (a missing tool or service in
-the temporary worktree) counts as red. Makefile targets and scaffold adapters,
-which decide which tests `make validate` runs, are not locked.
+Limits:
+
+- The check is per test file, not per test case.
+- A run that does not raise the commit count (no new commit, or an amend) skips
+  these checks: the story passes if its status in `prd.json` is `passed`, which
+  the agent can write. A follow-up change (#160) resets that status.
+- A test file that validation never collects (for example `sandbox/test_never.py`
+  when `make validate` runs `pytest tests/`) is red at `[RED]` and never runs
+  again, so it satisfies the check for good.
+- Symbolic links at locked paths are rejected, also ones that were in the
+  repository before the story. A submodule or link named `tests`, `test` or
+  `__tests__` itself is not locked.
+- A test that fails at `[RED]` for a reason other than the missing code (a missing
+  tool or service in the temporary worktree) counts as red. `uv run pytest` syncs
+  the environment first: a failed sync counts as red too, and a sync that runs
+  into the timeout is reported as "does not fail".
+- The lock point is per iteration, not per story. A story that is retried after
+  failed validation still has its code on the branch, so the retry needs a new
+  `[RED]` test that fails against that code; a retry that only repairs the code is
+  rejected until the iteration limit. Up to its `[RED]` commit, a retry or a
+  later story may change earlier tests and settings.
+- Not locked: Makefile targets and scaffold adapters (they decide which tests
+  `make validate` runs), Jest settings in `package.json`, a `pyproject.toml`
+  below the project root, and a new git-ignored settings file other than
+  `conftest.py` and the pytest and tox files.
+- A change that the story or fix call makes to a locked file counts against the
+  story, also when a formatter that the agent ran made it.
+- A validation run that rewrites a locked file is judged on the rewritten file;
+  it is restored only afterwards.
+- Removing a protected file that git did not track before the story is not
+  noticed.
 
 ## Autonomous Operation
 
