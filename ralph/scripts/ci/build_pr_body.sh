@@ -14,7 +14,7 @@ export LC_ALL=C.UTF-8
 subject=$1 summary=$2 base=$3 patch_path=$4 run_url=$5 out=$6
 max_diff=30000 max_stories=8000 max_body=65536 # bytes; GitHub's limit for a PR body is 65536 characters
 # A file belongs to the CI guards if it names one of these before or after the change, or is on the list
-guard='RALPH_CI_|ralph_ci_|RALPH_PERMISSION_MODE|claude_(ci|permission|budget)_flags|COST_LIMIT|run_cost|ralph_refuse_ci_mode|ENV_SCRUB|check_candidate|build_pr_body'
+guard='RALPH_CI_|ralph_ci_|RALPH_PERMISSION_MODE|claude_(ci|permission|budget)_flags|COST_LIMIT|run_cost|ralph_refuse_ci_mode|ENV_SCRUB|check_candidate|build_pr_body|tdd_lock'
 
 g() { git -C "$subject" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.quotePath=true -c diff.ignoreSubmodules=none "$@"; }
 
@@ -43,9 +43,9 @@ fenced() {
 
 # ralph.sh loads the libraries into one shell, so each of them can redefine a guard
 guard_files=(
-  ralph/scripts/lib/{common,config,adapter,validate_json,generate_app_docs,vibe,compound,run_cost}.sh
+  ralph/scripts/lib/{common,config,adapter,validate_json,generate_app_docs,vibe,compound,run_cost,tdd_lock,scaffold_test}.sh
   ralph/scripts/tests/test_helper/{common-setup,fail}.bash
-  ralph/scripts/tests/test_{ci_mode,claude_args,cost_cap,permission_mode,run_cost,validate_gate,validation_env}.bats
+  ralph/scripts/tests/test_{ci_mode,claude_args,cost_cap,permission_mode,run_cost,tdd_lock,validate_gate,validation_env}.bats
   docs/research/agentic-ci-hardening.md
 )
 

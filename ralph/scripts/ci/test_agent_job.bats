@@ -69,7 +69,7 @@ if [[ " $* " == *" --tools Read "* ]]; then
   exit "${PRD_RC:-0}"
 fi
 cat > /dev/null
-echo '@test "x" { true; }' > ralph/scripts/tests/test_new.bats; git add .; git commit -qm "test(STORY-001): add test [RED]"
+echo '@test "x" { grep -q more docs/guide.md; }' > ralph/scripts/tests/test_new.bats; git add .; git commit -qm "test(STORY-001): add test [RED]"
 echo more >> docs/guide.md; echo "- [STORY-001] learned" >> ralph/LEARNINGS.md; git add .; git commit -qm "feat(STORY-001): extend the guide [GREEN]"
 echo half-done > docs/uncommitted.md
 echo '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":1.5,"result":"ok"}'
@@ -77,6 +77,8 @@ STUB
   export PRD_PROMPT_SEEN="$T/prompt-seen"
   local t
   for t in bwrap socat bats shellcheck; do printf '#!/bin/sh\nexit 0\n' > "$T/bin/$t"; done
+  # One file is the loop's red run of the new test: it fails until the story is implemented
+  printf '#!/bin/sh\n[ "$#" -ne 1 ] || grep -q more docs/guide.md\n' > "$T/bin/bats"
   for t in git jq make python3; do
     printf '#!/bin/sh\necho "%s key=${RALPH_CI_API_KEY-}${ANTHROPIC_API_KEY-unset}" >> "$KEYS"\nexec %s "$@"\n' "$t" "$(command -v "$t")" > "$T/bin/$t"
   done
