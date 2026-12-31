@@ -8,7 +8,7 @@ You are executing a single story from the Ralph autonomous development loop.
 - **MANDATORY**: Read and follow `AGENTS.md` compliance requirements
 - **One story only**: Complete the current story, don't start others
 - **Atomic changes**: Keep changes focused and minimal
-- **Quality first**: All changes must pass `make validate`
+- **Quality first**: All changes must pass `make validate` from GREEN on
 - **No scope creep**: Implement exactly what the story requires
 
 ## Your Task
@@ -17,7 +17,7 @@ Follow TDD workflow below. Tests MUST be written FIRST.
 
 ## Workflow (TDD - MANDATORY)
 
-**RED → GREEN → BLUE cycle:**
+**RED → GREEN → REFACTOR cycle:**
 
 ### RED: Write tests FIRST
 
@@ -26,7 +26,8 @@ Follow TDD workflow below. Tests MUST be written FIRST.
   - Write tests that verify each acceptance criterion
   - Run tests - they MUST fail (implementation doesn't exist yet). The loop runs
     each new test file again at your [RED] commit and rejects one that passes
-  - **RUN VALIDATION**: `make validate` - fix any errors before committing
+  - Do not run `make validate` here: it runs the tests, which fail until
+    GREEN. Lint and format only the test files you wrote
   - **COMMIT TESTS FIRST**:
     `git add tests/ && git commit -m "test(STORY-XXX): add tests for feature [RED]"`
 
@@ -45,9 +46,9 @@ Follow TDD workflow below. Tests MUST be written FIRST.
 Your [RED] commit locks the tests. Do not edit, add or delete test files,
 anything under `tests/`, `conftest.py` or test settings (`pytest.ini`, the
 pytest and coverage tables of `pyproject.toml`, ...) after it, in the GREEN,
-BLUE or any fix step. The loop restores such a change and stops the story.
+REFACTOR or any fix step. The loop restores such a change and stops the story.
 
-### BLUE: Refactor (OPTIONAL)
+### REFACTOR (OPTIONAL)
 
 - **Only if needed**: Refactor the implementation while keeping tests passing
   - Violations of DRY (duplicated logic)
@@ -55,10 +56,10 @@ BLUE or any fix step. The loop restores such a change and stops the story.
   - Inconsistency with existing patterns
   - **RUN VALIDATION**: `make validate` before committing
   - **COMMIT REFACTORINGS** - Be specific in description and scope:
-    - Implementation only: `refactor(STORY-XXX/impl): extract validation helper [BLUE]`
-    - Style fixes: `style(STORY-XXX/impl): fix linting errors [BLUE]`
+    - Implementation only: `refactor(STORY-XXX/impl): extract validation helper [REFACTOR]`
+    - Style fixes: `style(STORY-XXX/impl): fix linting errors [REFACTOR]`
 
-**BLUE is optional** - Skip if code is already clean and follows existing patterns.
+**REFACTOR is optional** - Skip if code is already clean and follows existing patterns.
 
 **CRITICAL**: Tests MUST be committed BEFORE implementation. This ensures
 verifiable TDD compliance and provides audit trail for agent evaluation.

@@ -108,6 +108,20 @@ _tdd_is_failure() {
     [ "$1" -lt 124 ]
 }
 
+# Commits of one story that change a file, oldest first, as "<hash> <subject>".
+# The story id must be in the subject's label: type(STORY-001): or
+# type(STORY-001/impl): . Further arguments select the commits, as for git log.
+tdd_story_commits() {
+    local story_id=$1 hash subject
+    shift
+    local label="^[a-z]+\(([^)]*[ ,])?${story_id}([,/ ][^)]*)?\)!?:"
+    while IFS=' ' read -r hash subject; do
+        [[ $subject =~ $label ]] || continue
+        [ -n "$(git diff-tree --no-commit-id --name-only -r "$hash")" ] || continue
+        printf '%s %s\n' "$hash" "$subject"
+    done < <(git log --reverse --format='%H %s' "$@")
+}
+
 # Run the new tests on the tree of the [RED] commit; each file must fail
 _tdd_require_red() {
     local story_id="$1"
@@ -160,7 +174,7 @@ tdd_lock_start() {
     while IFS=' ' read -r hash subject; do
         [[ $subject == *"[GREEN]"* ]] && break
         [[ $subject == *"[RED]"* ]] && TDD_LOCK_COMMIT="$hash"
-    done < <(git log --reverse --format='%H %s' "$TDD_LOCK_BASE..HEAD")
+    done < <(tdd_story_commits "$story_id" "$TDD_LOCK_BASE..HEAD")
     if [ -z "$TDD_LOCK_COMMIT" ]; then
         # Reason: check_tdd_commits lets some runs through without new commits
         log_info "No [RED] commit in this run - no tests to lock"

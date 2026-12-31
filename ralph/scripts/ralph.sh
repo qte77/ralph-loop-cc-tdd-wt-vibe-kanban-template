@@ -113,14 +113,14 @@ classify_story() {
     local description="$2"
     local combined="$title $description"
 
-    # Use SIMPLE_MODEL for simple tasks
-    if echo "$combined" | grep -qiE "$SIMPLE_PATTERNS"; then
+    # Use SIMPLE_MODEL for simple tasks; -w so that "fixture" is not "fix"
+    if echo "$combined" | grep -qiwE "$SIMPLE_PATTERNS"; then
         echo "$SIMPLE_MODEL"
         return 0
     fi
 
     # Use SIMPLE_MODEL for documentation-only changes
-    if echo "$combined" | grep -qiE "$DOCS_PATTERNS"; then
+    if echo "$combined" | grep -qiwE "$DOCS_PATTERNS"; then
         echo "$SIMPLE_MODEL"
         return 0
     fi
@@ -637,13 +637,6 @@ check_tdd_commits() {
     log_info "Recent commits:"
     echo "$recent_commits"
 
-    # Check if commits are verification-only (chore/docs commits for already-complete stories)
-    # Pattern: commits that mark stories complete without new implementation
-    if echo "$recent_commits" | grep -qE "^[a-f0-9]+ (chore|docs)\(${story_id}\): (mark|update|verify)"; then
-        log_info "Detected verification commits for already-complete story - skipping TDD check"
-        return 0
-    fi
-
     if [ $new_commits -lt 2 ]; then
         TDD_ERROR_MSG="Found $new_commits commit(s), need 2+ (RED + GREEN)"
         log_error "TDD check failed: $TDD_ERROR_MSG"
@@ -651,23 +644,24 @@ check_tdd_commits() {
     fi
 
     # Get commits in chronological order (oldest first), extract phase markers
-    local phases=$(git log --oneline -n $new_commits --reverse | grep -o "\[RED\]\|\[GREEN\]\|\[BLUE\]" | tr '\n' ' ')
+    # Only this story's commits that change a file count
+    local phases=$(tdd_story_commits "$story_id" -n "$new_commits" | grep -o "\[RED\]\|\[GREEN\]\|\[REFACTOR\]" | tr '\n' ' ')
 
     # Check required phases exist
     if ! echo "$phases" | grep -q "\[RED\]" || ! echo "$phases" | grep -q "\[GREEN\]"; then
-        TDD_ERROR_MSG="Missing [RED] or [GREEN] markers"
+        TDD_ERROR_MSG="Missing [RED] or [GREEN] commit with changes for $story_id"
         log_error "TDD check failed: $TDD_ERROR_MSG"
         return 1
     fi
 
-    # Verify chronological order: RED → GREEN (→ BLUE optional)
-    if echo "$phases" | grep -q "\[BLUE\]"; then
-        if ! echo "$phases" | grep -qE "\[RED\].*\[GREEN\].*\[BLUE\]"; then
-            TDD_ERROR_MSG="Invalid phase order: must be RED → GREEN → BLUE"
+    # Verify chronological order: RED → GREEN (→ REFACTOR optional)
+    if echo "$phases" | grep -q "\[REFACTOR\]"; then
+        if [[ $phases == *"[REFACTOR]"*"[GREEN]"* ]] || ! echo "$phases" | grep -qE "\[RED\].*\[GREEN\].*\[REFACTOR\]"; then
+            TDD_ERROR_MSG="Invalid phase order: must be RED → GREEN → REFACTOR"
             log_error "TDD check failed: $TDD_ERROR_MSG"
             return 1
         fi
-        log_info "TDD phases verified: RED → GREEN → BLUE"
+        log_info "TDD phases verified: RED → GREEN → REFACTOR"
     else
         if ! echo "$phases" | grep -qE "\[RED\].*\[GREEN\]"; then
             TDD_ERROR_MSG="Invalid phase order: must be RED → GREEN"

@@ -86,7 +86,7 @@ printf "@test \"answer\" { grep -qx 42 answer; }\n" > tests/answer.bats; green'
 }
 
 @test "a refactor step that changes the test stops the story" {
-    story 'red; green; echo "# tidy" >> tests/answer.bats; commit "refactor(STORY-001): tidy [BLUE]"'
+    story 'red; green; echo "# tidy" >> tests/answer.bats; commit "refactor(STORY-001): tidy [REFACTOR]"'
     loop
     [ "$(status_of)" = failed ] || { echo "$output"; false; }
     ! grep -q tidy tests/answer.bats
