@@ -16,7 +16,7 @@
 TDD_LOCK_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TDD_LOCK_COMMIT=""
 TDD_LOCK_BASE=""
-TDD_LOCK_UNTRACKED=""
+declare -gA TDD_LOCK_UNTRACKED=()
 TDD_LOCK_ERROR=""
 
 # Files that the runner of a new test is given
@@ -27,8 +27,19 @@ _tdd_is_test_file() {
 # Files that must not change after the red step
 _tdd_is_protected() {
     _tdd_is_test_file "$1" && return 0
-    [[ $1 =~ (^|/)(tests|__tests__)/ ]] && return 0
-    [[ ${1##*/} =~ ^(conftest\.py|pytest\.ini|tox\.ini|setup\.cfg|\.coveragerc|(jest|vitest)\.config\..*)$ ]]
+    [[ $1 =~ (^|/)(tests?|__tests__)/ ]] && return 0
+    [[ ${1##*/} =~ ^(conftest\.py|\.?pytest\.(ini|toml)|tox\.ini|setup\.cfg|\.coveragerc|(jest|vitest)\.config\..*)$ ]]
+}
+
+# Whether a parent directory of the path is a symbolic link, which would take a
+# read or a write to another place
+_tdd_behind_link() {
+    local dir="$1"
+    while [[ $dir == */* ]]; do
+        dir=${dir%/*}
+        [ -L "$dir" ] && return 0
+    done
+    return 1
 }
 
 # The pytest and coverage tables of a pyproject.toml on stdin. Reason: the rest
@@ -55,7 +66,8 @@ _tdd_hash() {
     fi
 }
 
-# Protected files that git does not track, as "hash<TAB>path"
+# Protected files that git does not track, as NUL-ended "hash<TAB>path". Every
+# list of paths here is NUL-delimited: a file name may hold a newline.
 _tdd_untracked() {
     local path
     {
@@ -63,10 +75,11 @@ _tdd_untracked() {
         # An ignore rule must not hide a new conftest.py or settings file
         git ls-files -z --others --ignored --exclude-standard -- \
             ':(glob)**/conftest.py' ':(glob)**/pytest.ini' ':(glob)**/tox.ini' \
+            ':(glob)**/.pytest.ini' ':(glob)**/pytest.toml' ':(glob)**/.pytest.toml' \
             ':(exclude,glob)**/.venv/**' ':(exclude,glob)**/node_modules/**'
     } | while IFS= read -r -d '' path; do
         _tdd_is_protected "$path" || continue
-        printf '%s\t%s\n' "$(_tdd_hash "$path")" "$path"
+        printf '%s\t%s\0' "$(_tdd_hash "$path")" "$path"
     done
 }
 
@@ -74,7 +87,11 @@ tdd_lock_begin() {
     TDD_LOCK_COMMIT=""
     TDD_LOCK_ERROR=""
     TDD_LOCK_BASE=$(git rev-parse HEAD)
-    TDD_LOCK_UNTRACKED=$(_tdd_untracked)
+    TDD_LOCK_UNTRACKED=()
+    local entry
+    while IFS= read -r -d '' entry; do
+        TDD_LOCK_UNTRACKED["$entry"]=1
+    done < <(_tdd_untracked)
 }
 
 # Run one test file in the current directory
@@ -152,19 +169,37 @@ _tdd_require_red() {
 
 tdd_lock_start() {
     local story_id="$1"
-    local hash subject path
-    local -a new_tests=()
+    local hash subject path marked=false
+    local -a new_tests=() deleted=()
 
     # The lock point is the last [RED] commit before the first [GREEN] one
     TDD_LOCK_COMMIT=""
     while IFS=' ' read -r hash subject; do
-        [[ $subject == *"[GREEN]"* ]] && break
-        [[ $subject == *"[RED]"* ]] && TDD_LOCK_COMMIT="$hash"
+        if [[ $subject == *"[RED]"* ]]; then
+            TDD_LOCK_COMMIT="$hash"
+        fi
+        if [[ $subject == *"[GREEN]"* ]]; then
+            marked=true
+            # A [GREEN] with no [RED] before it must not end the search
+            [ -n "$TDD_LOCK_COMMIT" ] && break
+        fi
     done < <(git log --reverse --format='%H %s' "$TDD_LOCK_BASE..HEAD")
     if [ -z "$TDD_LOCK_COMMIT" ]; then
+        if $marked; then
+            TDD_LOCK_ERROR="No [RED] commit before [GREEN]"
+            return 1
+        fi
         # Reason: check_tdd_commits lets some runs through without new commits
         log_info "No [RED] commit in this run - no tests to lock"
         return 0
+    fi
+
+    while IFS= read -r -d '' path; do
+        _tdd_is_protected "$path" && deleted+=("$path")
+    done < <(git diff -z --name-only --no-renames --diff-filter=D "$TDD_LOCK_BASE" "$TDD_LOCK_COMMIT")
+    if [ "${#deleted[@]}" -gt 0 ]; then
+        TDD_LOCK_ERROR="Locked files deleted up to [RED]:$(printf ' %q' "${deleted[@]}")"
+        return 1
     fi
 
     while IFS= read -r -d '' path; do
@@ -178,80 +213,99 @@ tdd_lock_start() {
     _tdd_require_red "$story_id" "${new_tests[@]}"
 }
 
-# Protected paths that differ from the [RED] commit, one per line
+# Protected paths that differ from the [RED] commit, NUL-ended
 _tdd_changed() {
-    local commit path meta mode blob hash
+    local commit path entry meta mode blob
 
     # Commits after the red one, so that a change that was undone later counts
     for commit in $(git rev-list "$TDD_LOCK_COMMIT..HEAD"); do
         while IFS= read -r -d '' path; do
             if _tdd_is_protected "$path"; then
-                printf '%s\n' "$path"
+                printf '%s\0' "$path"
             elif [ "$path" = pyproject.toml ] &&
                 [ "$(git show "$commit:$path" 2> /dev/null | _tdd_test_settings)" != \
                     "$(git show "$TDD_LOCK_COMMIT:$path" 2> /dev/null | _tdd_test_settings)" ]; then
-                printf '%s\n' "$path"
+                printf '%s\0' "$path"
             fi
         done < <(git diff-tree -r -z --no-commit-id --name-only --no-renames "$commit")
     done
 
     # The working tree
-    while IFS=$'\t' read -r -d '' meta path; do
+    while IFS= read -r -d '' entry; do
+        meta=${entry%%$'\t'*}
+        path=${entry#*$'\t'}
         _tdd_is_protected "$path" || continue
         read -r mode _ blob <<< "$meta"
-        if [ ! -e "$path" ] && [ ! -L "$path" ]; then
-            printf '%s\n' "$path"
+        if _tdd_behind_link "$path" || { [ ! -e "$path" ] && [ ! -L "$path" ]; }; then
+            printf '%s\0' "$path"
         elif { [ "$mode" = 120000 ] && [ ! -L "$path" ]; } || { [ "$mode" != 120000 ] && [ -L "$path" ]; }; then
-            printf '%s\n' "$path"
+            printf '%s\0' "$path"
         elif [ "$(_tdd_hash "$path")" != "$blob" ]; then
-            printf '%s\n' "$path"
+            printf '%s\0' "$path"
         fi
     done < <(git ls-tree -r -z "$TDD_LOCK_COMMIT")
 
     if [ -f pyproject.toml ] &&
         [ "$(_tdd_test_settings < pyproject.toml)" != \
             "$(git show "$TDD_LOCK_COMMIT:pyproject.toml" 2> /dev/null | _tdd_test_settings)" ]; then
-        printf 'pyproject.toml\n'
+        printf 'pyproject.toml\0'
     fi
 
     # Files added since: tracked ones, then untracked ones that are new or edited
     while IFS= read -r -d '' path; do
         _tdd_is_protected "$path" && ! git cat-file -e "$TDD_LOCK_COMMIT:$path" 2> /dev/null &&
-            printf '%s\n' "$path"
+            printf '%s\0' "$path"
     done < <(git ls-files -z --cached)
-    while IFS=$'\t' read -r hash path; do
-        [ -n "$path" ] || continue
-        grep -qxF "$hash"$'\t'"$path" <<< "$TDD_LOCK_UNTRACKED" && continue
-        git cat-file -e "$TDD_LOCK_COMMIT:$path" 2> /dev/null || printf '%s\n' "$path"
-    done <<< "$(_tdd_untracked)"
+    while IFS= read -r -d '' entry; do
+        [ -z "${TDD_LOCK_UNTRACKED[$entry]:-}" ] || continue
+        path=${entry#*$'\t'}
+        git cat-file -e "$TDD_LOCK_COMMIT:$path" 2> /dev/null || printf '%s\0' "$path"
+    done < <(_tdd_untracked)
     return 0
 }
 
 # Put the listed paths back to the [RED] commit and commit that. A copy of what
-# was there stays under RALPH_TMP_DIR.
+# was there stays under RALPH_TMP_DIR. Only locked paths inside the project are
+# touched.
 _tdd_restore() {
     local story_id="$1"
-    local changed="$2"
+    shift
     local backup path
-    local -a paths=()
+    local -a safe=() paths=()
+    local -x GIT_LITERAL_PATHSPECS=1
+
+    for path in "$@"; do
+        if [[ $path == /* || /$path/ == */../* ]] ||
+            { [ "$path" != pyproject.toml ] && ! _tdd_is_protected "$path"; }; then
+            log_warn "Not restoring $(printf '%q' "$path")"
+            continue
+        fi
+        safe+=("$path")
+    done
 
     mkdir -p "$RALPH_TMP_DIR"
     backup=$(mktemp -d "$RALPH_TMP_DIR/locked_${story_id}.XXXXXX")
-    while IFS= read -r path; do
-        if [ -e "$path" ] || [ -L "$path" ]; then
+    # All copies and removals first: a file written back by git below must not be
+    # copied through a link that was saved into the backup
+    for path in "${safe[@]}"; do
+        _tdd_behind_link "$path" && continue
+        if [ -f "$path" ] || [ -L "$path" ]; then
             mkdir -p "$backup/$(dirname "$path")"
             cp -P "$path" "$backup/$path"
             rm -f "$path"
         fi
-        if git cat-file -e "$TDD_LOCK_COMMIT:$path" 2> /dev/null; then
+    done
+
+    for path in "${safe[@]}"; do
+        if [ "$(git cat-file -t "$TDD_LOCK_COMMIT:$path" 2> /dev/null)" = blob ]; then
+            # git replaces a linked parent directory and never writes through it
             git checkout -q "$TDD_LOCK_COMMIT" -- "$path"
             paths+=("$path")
-        elif git ls-files --error-unmatch -- "$path" &> /dev/null ||
-            git cat-file -e "HEAD:$path" 2> /dev/null; then
-            git rm -q --cached --ignore-unmatch -- "$path"
-            paths+=("$path")
+        else
+            git update-index --force-remove -- "$path"
+            git cat-file -e "HEAD:$path" 2> /dev/null && paths+=("$path")
         fi
-    done <<< "$changed"
+    done
 
     if [ "${#paths[@]}" -gt 0 ] && ! git diff --cached --quiet -- "${paths[@]}"; then
         git commit -q -m "revert($story_id): restore locked tests" -- "${paths[@]}" ||
@@ -262,14 +316,14 @@ _tdd_restore() {
 
 tdd_lock_verify() {
     local story_id="$1"
-    local changed
+    local -a changed=()
 
     [ -n "$TDD_LOCK_COMMIT" ] || return 0
-    changed=$(_tdd_changed | sort -u)
-    [ -n "$changed" ] || return 0
+    mapfile -d '' -t changed < <(_tdd_changed | sort -zu)
+    [ "${#changed[@]}" -gt 0 ] || return 0
 
-    TDD_LOCK_ERROR="Locked test files changed after [RED]: $(paste -sd' ' <<< "$changed")"
+    TDD_LOCK_ERROR="Locked test files changed after [RED]:$(printf ' %q' "${changed[@]}")"
     log_error "$TDD_LOCK_ERROR"
-    _tdd_restore "$story_id" "$changed"
+    _tdd_restore "$story_id" "${changed[@]}"
     return 1
 }

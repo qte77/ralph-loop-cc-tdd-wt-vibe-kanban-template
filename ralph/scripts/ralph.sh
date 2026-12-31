@@ -479,6 +479,11 @@ fix_validation_errors() {
     while [ $attempt -le $max_attempts ]; do
         run_cost_exhausted && return 1
         log_info "Fix attempt $attempt/$max_attempts"
+        # The last check came before validation ran, so a change found now is
+        # validation's (a formatter, say): restore it and go on with the story
+        if [ -n "${TDD_LOCK_COMMIT:-}" ] && ! tdd_lock_verify "$story_id"; then
+            log_warn "Validation changed locked files; restored them"
+        fi
 
         # Model selection: explicit override or smart fix routing
         local model
