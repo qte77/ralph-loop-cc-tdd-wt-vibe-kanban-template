@@ -484,15 +484,15 @@ execute_story() {
     EXECUTE_ERROR=""
 
     # STORY-000 has no TDD steps to split
-    local split=false
-    [ "${RALPH_TDD_MODE:-single}" != split ] || [ "$story_id" = "STORY-000" ] || split=true
+    local split_mode=false
+    [ "${RALPH_TDD_MODE:-single}" != split ] || [ "$story_id" = "STORY-000" ] || split_mode=true
 
     # Model selection: explicit override, split mode or smart classification
     local model
     if [ -n "${RALPH_MODEL}" ]; then
         model="$RALPH_MODEL"
         log_info "Using model: $model (explicit override via RALPH_MODEL)"
-    elif [ "$split" = true ]; then
+    elif [ "$split_mode" = true ]; then
         model="$RALPH_CODE_MODEL"
         log_info "Using model: $model (code agent, split mode)"
     else
@@ -519,7 +519,7 @@ execute_story() {
     # Set up scaffold environment (e.g., PYTHONPATH for Python projects)
     adapter_env_setup
     build_claude_args
-    if [ "$split" = true ]; then
+    if [ "$split_mode" = true ]; then
         local test_rc=0
         run_test_agent "$story_id" "$iteration_prompt" || test_rc=$?
         if [ "$test_rc" -ne 0 ]; then
