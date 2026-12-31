@@ -176,15 +176,17 @@ validate_environment() {
     log_info "Environment validated successfully"
 }
 
-# Stories that this run does not try again (their locked tests were changed)
+# Stories that this run does not try again (their locked tests were changed,
+# or a stale [RED] blocks split mode)
 STOPPED_STORIES=" "
 
 stop_story() {
     local iteration="$1"
     local story_id="$2"
+    local reason="${3:-$TDD_LOCK_ERROR}"
     update_story_status "$story_id" "failed"
-    kanban_update "$story_id" "todo" "$TDD_LOCK_ERROR"
-    log_progress "$iteration" "$story_id" "FAIL" "$TDD_LOCK_ERROR" "$STORY_SESSION_ID"
+    kanban_update "$story_id" "todo" "$reason"
+    log_progress "$iteration" "$story_id" "FAIL" "$reason" "$STORY_SESSION_ID"
     STOPPED_STORIES+="$story_id "
     log_error "Story $story_id stopped"
 }
@@ -397,14 +399,27 @@ inject_shared_prompt_sections() {
     fi
 }
 
+# True if the story's last TDD marker before this run is [RED]: an earlier
+# attempt left tests that the test agent will not write again
+_stale_red() {
+    local story_id="$1" subject last=""
+    while IFS=' ' read -r _ subject; do
+        [[ $subject == *"[RED]"* ]] && last=red
+        [[ $subject == *"[GREEN]"* || $subject == *"[REFACTOR]"* ]] && last=green
+    done < <(tdd_story_commits "$story_id" "$TDD_LOCK_BASE")
+    [ "$last" = red ]
+}
+
 # Split mode: the test agent's own call and session, before the code agent's.
-# Returns 1 if no code agent call may follow. Needs CLAUDE_ARGS.
+# Returns 1 if no code agent call may follow, 2 if the story must stop. Sets
+# TEST_SESSION_ID and, on failure, EXECUTE_ERROR. Needs CLAUDE_ARGS.
 run_test_agent() {
     local story_id="$1" base_prompt="$2"
     local log="$RALPH_TMP_DIR/execute_${story_id}_tests.log"
-    local model="${RALPH_MODEL:-$RALPH_TEST_MODEL}" session prompt rc=0
-    session=$(ralph_new_session_id)
-    prompt=$(mktemp)
+    local model="${RALPH_MODEL:-$RALPH_TEST_MODEL}" prompt commits rc=0
+    TEST_SESSION_ID=$(ralph_new_session_id)
+    local session="$TEST_SESSION_ID"
+    prompt=$(mktemp) || return 1
     {
         cat "$base_prompt"
         echo ""
@@ -420,14 +435,31 @@ run_test_agent() {
         claude -p --model "$model" --session-id "$session" "${CLAUDE_ARGS[@]}" < "$prompt" || rc=$?
     rm "$prompt"
     if [ "$rc" -ne 0 ]; then
+        EXECUTE_ERROR="Test agent error"
         log_error "Test agent failed, log saved: $log"
         return 1
     fi
-    if [[ $(tdd_story_commits "$story_id" "$TDD_LOCK_BASE..HEAD") != *"[RED]"* ]]; then
-        log_error "Test agent made no [RED] commit - code agent not started"
+    commits=$(tdd_story_commits "$story_id" "$TDD_LOCK_BASE..HEAD")
+    if [[ $commits != *"[RED]"* ]]; then
+        if _stale_red "$story_id"; then
+            # Reason: the retry would call the test agent again for nothing
+            EXECUTE_ERROR="Test agent made no [RED] commit; an earlier attempt left a [RED] without [GREEN]. Reset the story's commits by hand"
+            log_error "$EXECUTE_ERROR"
+            return 2
+        fi
+        EXECUTE_ERROR="Test agent made no [RED] commit"
+        log_error "$EXECUTE_ERROR - code agent not started"
         return 1
     fi
-    ! run_cost_exhausted
+    if [[ $commits == *"[GREEN]"* || $commits == *"[REFACTOR]"* ]]; then
+        EXECUTE_ERROR="Test agent made a [GREEN] or [REFACTOR] commit"
+        log_error "$EXECUTE_ERROR - code agent not started"
+        return 1
+    fi
+    if run_cost_exhausted; then
+        EXECUTE_ERROR="Run cost limit reached after the test agent"
+        return 1
+    fi
 }
 
 # Execute single story via Claude Code
@@ -446,6 +478,7 @@ execute_story() {
     # Fresh session id for this story execution (not `local`: the caller
     # reads it afterward to record it in progress.txt for resume)
     STORY_SESSION_ID=$(ralph_new_session_id)
+    EXECUTE_ERROR=""
 
     # STORY-000 has no TDD steps to split
     local split=false
@@ -484,9 +517,13 @@ execute_story() {
     adapter_env_setup
     build_claude_args
     if [ "$split" = true ]; then
-        if ! run_test_agent "$story_id" "$iteration_prompt"; then
+        local test_rc=0
+        run_test_agent "$story_id" "$iteration_prompt" || test_rc=$?
+        if [ "$test_rc" -ne 0 ]; then
+            # The code agent's session was never used
+            STORY_SESSION_ID="$TEST_SESSION_ID"
             rm "$iteration_prompt"
-            return 1
+            return "$test_rc"
         fi
         {
             echo ""
@@ -917,10 +954,12 @@ main() {
                     fi
                 fi
             fi
+        elif [ $execute_rc -eq 2 ]; then
+            stop_story "$iteration" "$story_id" "$EXECUTE_ERROR"
         else
-            kanban_update "$story_id" "todo" "Story execution failed - Claude returned error"
+            kanban_update "$story_id" "todo" "Story execution failed - ${EXECUTE_ERROR:-Claude returned error}"
             log_error "Story execution failed"
-            log_progress "$iteration" "$story_id" "FAIL" "Execution error" "$STORY_SESSION_ID"
+            log_progress "$iteration" "$story_id" "FAIL" "${EXECUTE_ERROR:-Execution error}" "$STORY_SESSION_ID"
         fi
 
         echo ""
