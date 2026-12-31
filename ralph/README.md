@@ -298,6 +298,8 @@ Centralized in `ralph/scripts/lib/config.sh`:
 
 - `RALPH_DEFAULT_MODEL="sonnet"` — Story implementation (complex logic)
 - `RALPH_SIMPLE_MODEL="haiku"` — Simple changes (docs, typos, formatting)
+- `RALPH_TEST_MODEL="opus"`, `RALPH_CODE_MODEL="sonnet"` — The two agents of
+  [split TDD mode](#split-tdd-mode)
 - `RALPH_FIX_MODEL="haiku"` — Validation error fixes
 - `RALPH_JUDGE_MODEL="sonnet"` — Claude-as-Judge evaluation
 
@@ -698,6 +700,25 @@ All stories must pass:
 - All tests (pytest)
 
 Via: `make validate`
+
+## Split TDD Mode
+
+`RALPH_TDD_MODE=single` (default): one agent per story does RED, GREEN and
+REFACTOR.
+
+`RALPH_TDD_MODE=split`: a test agent (Opus) writes and commits the failing
+tests, then a code agent (Sonnet) writes the code and refactors. Each runs in
+its own session. The TDD checks and the red test lock apply as in single mode.
+
+- The code agent is not started if the test agent fails, makes no `[RED]`
+  commit or uses up the run's cost limit (CI mode).
+- A story takes two calls, each under its own `RALPH_COST_LIMIT`.
+- `RALPH_MODEL` overrides both agents. Story complexity routing is not used.
+- STORY-000 runs with one agent.
+- The roles are prompt instructions, not permissions. The lock restores test
+  changes; nothing stops the test agent from writing implementation code.
+- `progress.txt` records the code agent's session id; the test agent's is in
+  the loop's output.
 
 ## TDD Verification
 

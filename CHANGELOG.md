@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `RALPH_TDD_MODE=split` (default `single`): a test agent (Opus) writes the tests and a code agent (Sonnet) writes the code and refactors, each in its own session. See `ralph/README.md`, "Split TDD Mode"
 - Red test lock (`ralph/scripts/lib/tdd_lock.sh`): the loop runs each new test file at the story's `[RED]` commit and rejects one that does not fail. Test files, `conftest.py` and the test settings are then locked; a change in the green, refactor or a fix step is restored and the story is stopped. The story prompt no longer invites test refactors. See `ralph/README.md`, "Red test lock"
 
 - `RALPH_CI_MODE` for `ralph.sh` on a CI runner that nobody watches: every `claude -p` call gets a strict flag set (`--bare --restricted`, `dontAsk`, tool and allow lists, the deny rules, turn and cost limits). The run does not start while a setting is missing or invalid. `parallel_ralph.sh` and the Makefile's slash-skill targets refuse to run in it. See `ralph/README.md`, "CI Mode"
