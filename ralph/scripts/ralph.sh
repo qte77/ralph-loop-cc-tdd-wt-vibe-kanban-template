@@ -494,6 +494,7 @@ fix_validation_errors() {
     while [ $attempt -le $max_attempts ]; do
         run_cost_exhausted && return 1
         log_info "Fix attempt $attempt/$max_attempts"
+        [ -z "${TDD_LOCK_COMMIT:-}" ] || tdd_lock_after_validation "$story_id"
 
         # Model selection: explicit override or smart fix routing
         local model
@@ -854,6 +855,8 @@ main() {
                         log_progress "$iteration" "$story_id" "FAIL" "Quality checks failed after $MAX_FIX_ATTEMPTS fix attempts" "$STORY_SESSION_ID"
                     fi
                 fi
+                # The last validation run may have rewritten locked files
+                tdd_lock_after_validation "$story_id"
             fi
         else
             kanban_update "$story_id" "todo" "Story execution failed - Claude returned error"
