@@ -721,6 +721,15 @@ its own session. The TDD checks and the red test lock apply as in single mode.
   so its test changes are restored and the story stops. If the test agent's
   commits are no longer in the history after the code agent (reset, amend or
   rebase), the story stops with that reason.
+- If the attempt fails after the code agent ran (the TDD check, the lock check
+  or the code agent's call), the locked files are compared with the test
+  agent's last `[RED]` commit. A change is restored and the story stops, so the
+  next attempt does not start from changed tests. An attempt that left them as
+  they were is retried.
+- The loop runs git with `GIT_NO_REPLACE_OBJECTS=1`, so a replace ref made by
+  an agent does not change what the loop reads for the test agent's commits.
+- The code agent can change Makefile targets and scaffold adapters, which are
+  not locked (see [TDD Verification](#tdd-verification)).
 - A story takes two calls, each under its own `RALPH_COST_LIMIT`.
 - `RALPH_MODEL` overrides both agents. Story complexity routing is not used.
 - STORY-000 runs with one agent.
