@@ -41,9 +41,14 @@ LIB
 }
 
 story() { printf '. "$LIB"\n%s\n' "$1" > "$STORY"; }
+# The agent writes status=passed into prd.json itself
+self_pass='s=$(jq ".stories[0].status = \"passed\"" ralph/docs/prd.json); echo "$s" > ralph/docs/prd.json'
 loop() { run bash ralph/scripts/ralph.sh 1; }
 status_of() { jq -r '.stories[0].status' ralph/docs/prd.json; }
-rejected() { [ "$(status_of)" != passed ] || { echo "$output"; false; }; }
+rejected() {
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+    [[ $output == *"TDD check failed"* ]] || { echo "$output"; false; }
+}
 accepted() { [ "$(status_of)" = passed ] || { echo "$output"; false; }; }
 
 @test "a single 'mark done' commit does not pass" {
@@ -51,6 +56,22 @@ accepted() { [ "$(status_of)" = passed ] || { echo "$output"; false; }; }
     story 'commit "chore(STORY-001): mark done"'
     loop
     rejected
+}
+
+@test "setting status=passed in prd.json without commits does not pass" {
+    project
+    story "$self_pass"
+    loop
+    [ "$(status_of)" = pending ] || { echo "$output"; false; }
+    [[ $output == *"No commits"* ]] || { echo "$output"; false; }
+}
+
+@test "setting status=passed in prd.json does not survive a failed TDD check" {
+    project
+    story "$self_pass; commit \"chore(STORY-001): mark done\""
+    loop
+    rejected
+    [ "$(status_of)" = pending ] || { echo "$output"; false; }
 }
 
 @test "RED and GREEN labelled with another story do not pass" {

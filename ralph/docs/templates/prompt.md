@@ -112,6 +112,11 @@ deciding your approach. **The `[REFACTOR]` marker in square brackets is
 REQUIRED in the commit message:**
 `git commit -m "refactor(STORY-XXX): fix quality issue [REFACTOR]"`
 
+Note: `check_tdd_commits` in `ralph.sh` counts only the commits made in the
+current run and needs `[RED]` and `[GREEN]` among them, so a retry with only a
+`[REFACTOR]` commit fails it. The story prompt the loop loads is
+`story.prompt.md`.
+
 ## Quality Gates
 
 Ralph runs quality checks automatically after your work completes.
