@@ -12,6 +12,8 @@
 #   tdd_lock_start <story_id>           after it: find [RED], run its new tests
 #   tdd_lock_verify <story_id>          after green/blue and after every fix
 #                                       attempt; 0 unchanged, 1 changed and restored
+#   tdd_lock_after_validation <story_id>  the same after the loop's own
+#                                       validation, which is not the story's doing
 
 TDD_LOCK_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TDD_LOCK_COMMIT=""
@@ -326,4 +328,10 @@ tdd_lock_verify() {
     log_error "$TDD_LOCK_ERROR"
     _tdd_restore "$story_id" "${changed[@]}"
     return 1
+}
+
+# The story and fix calls are checked before the loop validates, so a change found
+# after validation is validation's (a formatter, say)
+tdd_lock_after_validation() {
+    tdd_lock_verify "$1" || log_warn "Validation changed locked files; restored them"
 }
