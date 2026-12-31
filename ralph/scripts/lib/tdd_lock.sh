@@ -11,7 +11,7 @@
 #   tdd_lock_begin                      before the story runs
 #   tdd_lock_start <story_id>           after it: find [RED], run its new tests
 #   tdd_lock_verify <story_id>          after green/blue and after every fix
-#                                       attempt; 0 unchanged, 1 changed and restored
+#                                       attempt; 0 unchanged, 1 changed and restored or no lock
 #   tdd_lock_after_validation <story_id>  the same after the loop's own
 #                                       validation, which is not the story's doing
 
@@ -171,30 +171,33 @@ _tdd_require_red() {
 
 tdd_lock_start() {
     local story_id="$1"
-    local hash subject path marked=false
+    local hash subject path lock="" green=false
+    local marker='\[(RED|GREEN|BLUE|REFACTOR)\]'
     local -a new_tests=() deleted=()
 
-    # The lock point is the last [RED] commit before the first [GREEN] one
+    # One phase per commit. The lock point is the last [RED] commit before the
+    # first [GREEN] one.
     TDD_LOCK_COMMIT=""
     while IFS=' ' read -r hash subject; do
-        if [[ $subject == *"[RED]"* ]]; then
-            TDD_LOCK_COMMIT="$hash"
-        fi
-        if [[ $subject == *"[GREEN]"* ]]; then
-            marked=true
-            # A [GREEN] with no [RED] before it must not end the search
-            [ -n "$TDD_LOCK_COMMIT" ] && break
-        fi
-    done < <(git log --reverse --format='%H %s' "$TDD_LOCK_BASE..HEAD")
-    if [ -z "$TDD_LOCK_COMMIT" ]; then
-        if $marked; then
-            TDD_LOCK_ERROR="No [RED] commit before [GREEN]"
+        if [[ $subject =~ $marker.*$marker ]]; then
+            TDD_LOCK_ERROR="Commit ${hash:0:7} has more than one phase marker"
             return 1
         fi
-        # Reason: check_tdd_commits lets some runs through without new commits
-        log_info "No [RED] commit in this run - no tests to lock"
-        return 0
+        if [[ $subject == *"[RED]"* ]] && ! $green; then
+            lock="$hash"
+        elif [[ $subject == *"[GREEN]"* ]]; then
+            if [ -z "$lock" ]; then
+                TDD_LOCK_ERROR="Commit ${hash:0:7} is a [GREEN] before the first [RED]"
+                return 1
+            fi
+            green=true
+        fi
+    done < <(git log --reverse --format='%H %s' "$TDD_LOCK_BASE..HEAD")
+    if [ -z "$lock" ]; then
+        TDD_LOCK_ERROR="No [RED] commit in this run"
+        return 1
     fi
+    TDD_LOCK_COMMIT="$lock"
 
     while IFS= read -r -d '' path; do
         _tdd_is_protected "$path" && deleted+=("$path")
@@ -320,7 +323,10 @@ tdd_lock_verify() {
     local story_id="$1"
     local -a changed=()
 
-    [ -n "$TDD_LOCK_COMMIT" ] || return 0
+    if [ -z "$TDD_LOCK_COMMIT" ]; then
+        TDD_LOCK_ERROR="No [RED] commit is locked"
+        return 1
+    fi
     mapfile -d '' -t changed < <(_tdd_changed | sort -zu)
     [ "${#changed[@]}" -gt 0 ] || return 0
 
@@ -333,5 +339,7 @@ tdd_lock_verify() {
 # The story and fix calls are checked before the loop validates, so a change found
 # after validation is validation's (a formatter, say)
 tdd_lock_after_validation() {
+    # STORY-000 has no lock
+    [ -n "$TDD_LOCK_COMMIT" ] || return 0
     tdd_lock_verify "$1" || log_warn "Validation changed locked files; restored them"
 }
