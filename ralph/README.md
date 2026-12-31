@@ -715,19 +715,19 @@ Skipped for STORY-000 (foundation story — see `ralph.sh`'s
 
 `ralph/scripts/lib/tdd_lock.sh`, after the commit checks:
 
-- The lock point is the last `[RED]` commit before the first `[GREEN]` commit
-  that follows a `[RED]`; one commit may carry both labels. A run with a
-  `[GREEN]` and no `[RED]` is rejected, and so is one that deletes (or renames) a
-  locked file up to that point.
+- One phase per commit: a subject with more than one phase marker is rejected.
+  The lock point is the last `[RED]` commit before the first `[GREEN]` one. A run
+  without a `[RED]` commit, or with a `[GREEN]` before the first `[RED]`, is
+  rejected, and so is one that deletes (or renames) a locked file up to the lock
+  point. A run whose only commit marks a story as done is rejected too.
 - Each test file that the story added or changed up to its `[RED]` commit is run
   on that commit, in a temporary worktree, and must fail. `*.bats` files run with
   `bats`; other files with the scaffold adapter's `_scaffold_test <file>`, and
   `*.py` files without one with `uv run pytest` or `python3 -m pytest`. A file
   with no runner does not count as failing.
 - From then on test files, everything under `tests/`, `test/` or `__tests__/`,
-  `conftest.py`, the test
-  settings files and the pytest and coverage tables of `pyproject.toml` are
-  locked at that commit. Later commits and the working tree are compared after
+  `conftest.py`, the test settings files and the pytest and coverage tables of
+  `pyproject.toml` are locked at that commit. Later commits and the working tree are compared after
   the story call and after every fix attempt. A change is restored (a copy stays
   under `RALPH_TMP_DIR`), the story is marked `failed` and this run does not try
   it again.
@@ -748,7 +748,6 @@ Limits:
   `[RED]` test that fails against that code; a retry that only repairs the code is
   rejected until the iteration limit. Up to its `[RED]` commit, a retry or a
   later story may change earlier tests and settings.
-- A run with no `[RED]` and no `[GREEN]` commit is not locked.
 - Not locked: Makefile targets and scaffold adapters (they decide which tests
   `make validate` runs), Jest settings in `package.json`, a `pyproject.toml`
   below the project root, and a new git-ignored settings file other than
