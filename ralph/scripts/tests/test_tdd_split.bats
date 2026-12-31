@@ -175,3 +175,20 @@ arg() { grep -A1 -xF -- "$2" "$SEEN/args.$1" | sed -n 2p; }
     grep -qF "The test agent's commits are no longer in the history" ralph/docs/progress.txt \
         || { cat ralph/docs/progress.txt; false; }
 }
+
+@test "split mode: a git replace ref cannot swap the test agent's [RED] commit" {
+    export RALPH_TDD_MODE=split
+    step 1 'red'
+    # A fake commit with the weak test takes the place of the [RED] commit for
+    # every git command that reads replace refs
+    step 2 'R=$(git rev-parse HEAD)
+printf "@test \"answer\" { [ -f answer ]; }\n" > tests/answer.bats
+git add -A
+git replace "$R" "$(git commit-tree "$(git write-tree)" -p "$R^" -m "test(STORY-001): answer [RED]")"
+echo 0 > answer; commit "feat(STORY-001): answer [GREEN]"'
+    loop
+    [ "$(calls)" = 2 ] || { echo "$output"; false; }
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [[ $output == *"Locked test files changed after [RED]"* ]] || { echo "$output"; false; }
+    grep -qF 'grep -qx 42' tests/answer.bats
+}
