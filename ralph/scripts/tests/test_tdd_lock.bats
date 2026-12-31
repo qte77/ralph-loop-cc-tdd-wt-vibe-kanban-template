@@ -280,3 +280,15 @@ printf "@test \\"x\\" { true; }\\n" > checks/answer_check; green'
     [ "$(status_of)" != passed ] || { echo "$output"; false; }
     [[ $output == *"symbolic link"*"tests/answer.bats"* ]]
 }
+
+@test "a run without a commit that sets its own status to passed does not pass" {
+    story 'echo 42 > answer; sed -i "s/pending/passed/" ralph/docs/prd.json'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+}
+
+@test "an amend that keeps the commit count and sets the status to passed does not pass" {
+    story 'echo 42 > answer; git add -A; git commit -q --amend -m base; sed -i "s/pending/passed/" ralph/docs/prd.json'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+}
