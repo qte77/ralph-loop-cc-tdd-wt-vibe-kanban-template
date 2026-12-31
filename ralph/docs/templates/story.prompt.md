@@ -24,7 +24,8 @@ Follow TDD workflow below. Tests MUST be written FIRST.
 - Read story from prd.json, write tests for acceptance criteria
   - Create test file in `tests/` (e.g., `tests/test_messenger.py`)
   - Write tests that verify each acceptance criterion
-  - Run tests - they MUST fail (implementation doesn't exist yet)
+  - Run tests - they MUST fail (implementation doesn't exist yet). The loop runs
+    each new test file again at your [RED] commit and rejects one that passes
   - **RUN VALIDATION**: `make validate` - fix any errors before committing
   - **COMMIT TESTS FIRST**:
     `git add tests/ && git commit -m "test(STORY-XXX): add tests for feature [RED]"`
@@ -39,17 +40,22 @@ Follow TDD workflow below. Tests MUST be written FIRST.
   - **COMMIT IMPLEMENTATION**:
     `git add src/ && git commit -m "feat(STORY-XXX): implement feature [GREEN]"`
 
+### Locked tests
+
+Your [RED] commit locks the tests. Do not edit, add or delete test files,
+anything under `tests/`, `conftest.py` or test settings (`pytest.ini`, the
+pytest and coverage tables of `pyproject.toml`, ...) after it, in the GREEN,
+BLUE or any fix step. The loop restores such a change and stops the story.
+
 ### BLUE: Refactor (OPTIONAL)
 
-- **Only if needed**: Refactor code/tests while keeping tests passing
+- **Only if needed**: Refactor the implementation while keeping tests passing
   - Violations of DRY (duplicated logic)
   - Violations of KISS (unnecessary complexity)
   - Inconsistency with existing patterns
   - **RUN VALIDATION**: `make validate` before committing
   - **COMMIT REFACTORINGS** - Be specific in description and scope:
-    - Tests only: `refactor(STORY-XXX/tests): rename fixtures for clarity [BLUE]`
     - Implementation only: `refactor(STORY-XXX/impl): extract validation helper [BLUE]`
-    - Both: `refactor(STORY-XXX/both): consolidate duplicate logic [BLUE]`
     - Style fixes: `style(STORY-XXX/impl): fix linting errors [BLUE]`
 
 **BLUE is optional** - Skip if code is already clean and follows existing patterns.
