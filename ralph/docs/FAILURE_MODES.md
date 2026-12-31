@@ -192,7 +192,9 @@ can fail a story whose author did nothing wrong.
   `make validate`) rewrites a test file during the story or fix call. The file is
   restored and the story is stopped. Remedy: keep test paths out of the
   formatter's fix mode. Rewrites by the loop's own validation are restored
-  without stopping the story.
+  without stopping the story; a new
+  file that validation writes under a locked path, such as a first snapshot, is
+  removed too (a copy stays under `RALPH_TMP_DIR`).
 - **Tooling in the temporary worktree.** A failed `uv` sync counts as a red
   test; a sync that runs into the timeout is reported as "does not fail".
 

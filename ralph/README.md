@@ -724,15 +724,17 @@ Skipped for STORY-000 (foundation story — see `ralph.sh`'s
   `bats`; other files with the scaffold adapter's `_scaffold_test <file>`, and
   `*.py` files without one with `uv run pytest` or `python3 -m pytest`. A file
   with no runner does not count as failing.
-- From then on test files, everything under `tests/`, `conftest.py`, the test
+- From then on test files, everything under `tests/`, `test/` or `__tests__/`,
+  `conftest.py`, the test
   settings files and the pytest and coverage tables of `pyproject.toml` are
   locked at that commit. Later commits and the working tree are compared after
   the story call and after every fix attempt. A change is restored (a copy stays
   under `RALPH_TMP_DIR`), the story is marked `failed` and this run does not try
   it again.
 - A locked file that validation itself changed (a formatter with `--fix`, a
-  generated file under `tests/`) is restored before the next fix call, and the
-  story goes on.
+  generated file under `tests/`) is restored before the next fix call and after
+  the last validation run, and the story goes on. A copy stays under
+  `RALPH_TMP_DIR`.
 
 Limits:
 
@@ -753,8 +755,8 @@ Limits:
   `conftest.py` and the pytest and tox files.
 - A change that the story or fix call makes to a locked file counts against the
   story, also when a formatter that the agent ran made it.
-- When validation passes, what it changed is not checked; it stays in the working
-  tree.
+- A validation run that rewrites a locked file is judged on the rewritten file;
+  it is restored only afterwards.
 - Removing a protected file that git did not track before the story is not
   noticed.
 
