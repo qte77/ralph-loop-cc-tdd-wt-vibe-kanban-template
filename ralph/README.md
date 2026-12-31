@@ -155,6 +155,7 @@ parallel_ralph.sh (orchestrator - always used, even N_WT=1)
   |       |       |- GREEN: implement code -> commit [GREEN]
   |       |       +- REFACTOR: clean up -> commit [REFACTOR]
   |       |-> verifies TDD commits ([RED] and [GREEN] markers)
+  |       |-> runs the new tests at the [RED] commit (must fail), checks they are unchanged
   |       |-> runs: make validate
   |       |   |- If pass: mark story complete
   |       |   +- If fail: invoke fix loop (max 3 attempts)
@@ -709,6 +710,27 @@ Script enforces:
 
 Skipped for STORY-000 (foundation story — see `ralph.sh`'s
 `check_tdd_commits()`).
+
+### Red test lock
+
+`ralph/scripts/lib/tdd_lock.sh`, after the commit checks:
+
+- Each test file that the story added or changed up to its `[RED]` commit is run
+  on that commit, in a temporary worktree, and must fail. `*.bats` files run with
+  `bats`; other files with the scaffold adapter's `_scaffold_test <file>`, and
+  `*.py` files without one with `uv run pytest` or `python3 -m pytest`. A file
+  with no runner does not count as failing.
+- From then on test files, everything under `tests/`, `conftest.py`, the test
+  settings files and the pytest and coverage tables of `pyproject.toml` are
+  locked at that commit. Later commits and the working tree are compared after
+  the story call and after every fix attempt. A change is restored (a copy stays
+  under `RALPH_TMP_DIR`), the story is marked `failed` and this run does not try
+  it again.
+
+Limits: the check is per test file, not per test case. A test that fails at
+`[RED]` for a reason other than the missing code (a missing tool or service in
+the temporary worktree) counts as red. Makefile targets and scaffold adapters,
+which decide which tests `make validate` runs, are not locked.
 
 ## Autonomous Operation
 

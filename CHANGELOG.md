@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Red test lock (`ralph/scripts/lib/tdd_lock.sh`): the loop runs each new test file at the story's `[RED]` commit and rejects one that does not fail. Test files, `conftest.py` and the test settings are then locked; a change in the green, refactor or a fix step is restored and the story is stopped. The story prompt no longer invites test refactors. See `ralph/README.md`, "Red test lock"
+
 - `RALPH_CI_MODE` for `ralph.sh` on a CI runner that nobody watches: every `claude -p` call gets a strict flag set (`--bare --restricted`, `dontAsk`, tool and allow lists, the deny rules, turn and cost limits). The run does not start while a setting is missing or invalid. `parallel_ralph.sh` and the Makefile's slash-skill targets refuse to run in it. See `ralph/README.md`, "CI Mode"
 - `RALPH_RUN_COST_LIMIT` (CI mode only): a cost limit for the whole run, added up from each call's JSON result. A call without a readable cost counts as its full per-call limit and ends the run. It guards against runaway cost, not against hostile code; the hard bound is the spend limit of the key
 - `ralph/scripts/ci/check_candidate.sh` and `ralph/scripts/ci/build_pr_body.sh`, for the PR job of the consumers' CI workflow: the first judges an agent-made patch by path, name, mode, size, binary content and hidden characters, and writes a fresh patch from the checked result; the second writes the PR text, with agent text only inside fences. `make test_bats` runs their tests too. `docs/research/agentic-ci-hardening.md` now says that the loop runs in a second checkout of the template and that the PR holds one patch file, for the first runs
