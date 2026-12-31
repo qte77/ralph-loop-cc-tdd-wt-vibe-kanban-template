@@ -173,7 +173,8 @@ tdd_lock_start() {
     local story_id="$1"
     local hash subject path lock="" green=false
     local marker='\[(RED|GREEN|BLUE|REFACTOR)\]'
-    local -a new_tests=() deleted=()
+    local -a new_tests=() deleted=() links=()
+    local entry
 
     # One phase per commit. The lock point is the last [RED] commit before the
     # first [GREEN] one.
@@ -198,6 +199,17 @@ tdd_lock_start() {
         return 1
     fi
     TDD_LOCK_COMMIT="$lock"
+
+    # Only the target path of a link is compared, so what it points to could
+    # change without the lock noticing
+    while IFS= read -r -d '' entry; do
+        path=${entry#*$'\t'}
+        [[ $entry == 120000\ * ]] && _tdd_is_protected "$path" && links+=("$path")
+    done < <(git ls-tree -r -z "$TDD_LOCK_COMMIT")
+    if [ "${#links[@]}" -gt 0 ]; then
+        TDD_LOCK_ERROR="Locked paths are symbolic links:$(printf ' %q' "${links[@]}")"
+        return 1
+    fi
 
     while IFS= read -r -d '' path; do
         _tdd_is_protected "$path" && deleted+=("$path")
