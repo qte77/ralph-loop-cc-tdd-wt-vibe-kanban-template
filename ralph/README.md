@@ -301,7 +301,7 @@ Centralized in `ralph/scripts/lib/config.sh`:
 - `RALPH_FIX_MODEL="haiku"` — Validation error fixes
 - `RALPH_JUDGE_MODEL="sonnet"` — Claude-as-Judge evaluation
 
-Story complexity detection: checks title/description for patterns like
+Story complexity detection: checks title/description for whole words like
 "fix", "typo", "doc", "format". Judge uses specified model for worktree
 comparison (N_WT>1).
 
