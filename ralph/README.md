@@ -705,8 +705,9 @@ Script enforces:
 
 - Minimum 2 commits per story
 - [RED] marker present (tests committed first)
+- Only commits labelled with the story id that change a file count
 - [GREEN] marker present (implementation committed second)
-- Correct commit order (RED before GREEN)
+- Correct commit order (RED before GREEN, then REFACTOR if any)
 
 Skipped for STORY-000 (foundation story — see `ralph.sh`'s
 `check_tdd_commits()`).
@@ -848,7 +849,7 @@ consolidated backlog (bugs, cleanups, future work, monitored and deferred items)
 ## Troubleshooting
 
 - **No commits made**: Agent didn't follow TDD workflow, story retries
-- **TDD verification failed**: Missing [RED] or [GREEN] markers, retries
+- **TDD verification failed**: Missing [RED] or [GREEN] commit, retries
 - **Quality checks failed**: Fix loop invoked (3 attempts), then FAIL
 - **Max iterations reached**: Loop stops, check progress.txt
 - **Ralph skips stories**: Check `depends_on` in prd.json
