@@ -66,7 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- TDD check: a single `chore`/`docs` "mark done" commit no longer passes, only commits labelled with the story and changing a file count, and the refactor step has one label, `[REFACTOR]` (was `[BLUE]` in the check and the story prompt)
+- TDD check: a single `chore`/`docs` "mark done" commit no longer passes, only commits labelled with the story and changing a file count, and the refactor step has one label, `[REFACTOR]` (was `[BLUE]` in the check and the story prompt). An agent that writes `status: passed` for its own story into `prd.json` no longer passes it: the loop resets that story's status after each run, so a run with no commits is retried and a failed check stays failed. Other edits to `prd.json` are not checked
 - Model routing matches whole words, so "fixture", "prefix" or "information" no longer send a story to the simple model. Operators who override `RALPH_SIMPLE_PATTERNS` or `RALPH_DOCS_PATTERNS` must list each word form
 - `make test_bats` fails when `bats` is missing
 - The story prompt no longer asks for a clean `make validate` in the red step

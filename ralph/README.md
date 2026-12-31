@@ -707,7 +707,8 @@ Script enforces:
 - [RED] marker present (tests committed first)
 - Only commits labelled with the story id that change a file count
 - [GREEN] marker present (implementation committed second)
-- Correct commit order (RED before GREEN, then REFACTOR if any)
+- Correct commit order (RED before GREEN, then REFACTOR if any); a [GREEN] after a
+  [REFACTOR] is rejected, so a second RED, GREEN, REFACTOR cycle in one run fails
 
 Skipped for STORY-000 (foundation story — see `ralph.sh`'s
 `check_tdd_commits()`).
