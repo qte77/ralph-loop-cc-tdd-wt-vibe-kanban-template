@@ -52,13 +52,16 @@ require re-verification.
 ## 2. Teams mode cross-contamination
 
 When Ralph delegates multiple stories in one batch, the agent combines work across
-stories. `check_tdd_commits` filters by `grep "$story_id"` but if the agent makes a
-single commit covering multiple stories, or uses a different story ID in the message,
-the filter finds nothing.
+stories. `check_tdd_commits` keeps only the commits of the current run that change a
+file and carry the story id in the scope of the subject (`tdd_story_commits` in
+`lib/tdd_lock.sh`: the id must be a whole entry in the parentheses, set off by `,`, `/`
+or a space). A commit with no id in its scope, or with another story's id, is ignored,
+so the check finds no `[RED]` or `[GREEN]` for the story and fails it.
 
-**Root cause in code**: Simple grep on commit messages. A commit like
-`feat(STORY-009,STORY-010): implement features [GREEN]` matches both stories, while
-`feat: implement paper selection and settings [GREEN]` matches neither.
+**Root cause in code**: commits are attributed by their subject only. A commit like
+`feat(STORY-009,STORY-010): implement features [GREEN]` still counts for both stories,
+in the check of whichever story's run made it, while
+`feat: implement paper selection and settings [GREEN]` counts for neither.
 
 **Solutions (pick one):**
 

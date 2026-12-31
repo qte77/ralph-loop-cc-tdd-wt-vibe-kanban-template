@@ -84,11 +84,12 @@ RALPH_MAX_LOG_FILES=20
 # MODEL CONFIGURATION (AI ROUTING)
 # =================================================
 RALPH_DEFAULT_MODEL="sonnet"
-RALPH_DOCS_PATTERNS="^(docs|documentation|readme|comment)"
+RALPH_DOCS_PATTERNS="^(docs?|documentation|readme|comments?)"
 RALPH_FIX_MODEL="haiku"
 RALPH_FIX_ERROR_THRESHOLD=${RALPH_FIX_ERROR_THRESHOLD:-20}
 RALPH_SIMPLE_MODEL="haiku"
-RALPH_SIMPLE_PATTERNS="fix|typo|update.*doc|small.*change|minor|format|style|cleanup|remove.*unused"
+# Both pattern lists match whole words only, so list the word forms
+RALPH_SIMPLE_PATTERNS="fix(es)?|typos?|update.*docs?|small.*changes?|minor|format|style|cleanup|remove.*unused"
 
 # =================================================
 # PARALLEL EXECUTION CONFIGURATION

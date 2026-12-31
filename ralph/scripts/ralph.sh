@@ -113,14 +113,14 @@ classify_story() {
     local description="$2"
     local combined="$title $description"
 
-    # Use SIMPLE_MODEL for simple tasks
-    if echo "$combined" | grep -qiE "$SIMPLE_PATTERNS"; then
+    # Use SIMPLE_MODEL for simple tasks; -w so that "fixture" is not "fix"
+    if echo "$combined" | grep -qiwE "$SIMPLE_PATTERNS"; then
         echo "$SIMPLE_MODEL"
         return 0
     fi
 
     # Use SIMPLE_MODEL for documentation-only changes
-    if echo "$combined" | grep -qiE "$DOCS_PATTERNS"; then
+    if echo "$combined" | grep -qiwE "$DOCS_PATTERNS"; then
         echo "$SIMPLE_MODEL"
         return 0
     fi
@@ -212,6 +212,21 @@ get_next_story() {
 
     # No story with satisfied deps found
     echo ""
+}
+
+# Status of a story in prd.json
+story_status() {
+    jq -r --arg sid "$1" '.stories[] | select(.id == $sid) | .status' "$PRD_JSON"
+}
+
+# Reset a story's status to its value before the run. Only the loop sets it:
+# an agent that writes status=passed would otherwise skip the TDD check.
+restore_story_status() {
+    local story_id="$1" before="$2" now
+    now=$(story_status "$story_id")
+    [ "$now" = "$before" ] && return 0
+    log_warn "$story_id status changed to '$now' during the run; reset to '$before'"
+    update_story_status "$story_id" "$before"
 }
 
 # Get story details
@@ -638,13 +653,6 @@ check_tdd_commits() {
     log_info "Recent commits:"
     echo "$recent_commits"
 
-    # Check if commits are verification-only (chore/docs commits for already-complete stories)
-    # Pattern: commits that mark stories complete without new implementation
-    if echo "$recent_commits" | grep -qE "^[a-f0-9]+ (chore|docs)\(${story_id}\): (mark|update|verify)"; then
-        log_info "Detected verification commits for already-complete story - skipping TDD check"
-        return 0
-    fi
-
     if [ $new_commits -lt 2 ]; then
         TDD_ERROR_MSG="Found $new_commits commit(s), need 2+ (RED + GREEN)"
         log_error "TDD check failed: $TDD_ERROR_MSG"
@@ -652,23 +660,24 @@ check_tdd_commits() {
     fi
 
     # Get commits in chronological order (oldest first), extract phase markers
-    local phases=$(git log --oneline -n $new_commits --reverse | grep -o "\[RED\]\|\[GREEN\]\|\[BLUE\]" | tr '\n' ' ')
+    # Only this story's commits that change a file count
+    local phases=$(tdd_story_commits "$story_id" -n "$new_commits" | grep -o "\[RED\]\|\[GREEN\]\|\[REFACTOR\]" | tr '\n' ' ')
 
     # Check required phases exist
     if ! echo "$phases" | grep -q "\[RED\]" || ! echo "$phases" | grep -q "\[GREEN\]"; then
-        TDD_ERROR_MSG="Missing [RED] or [GREEN] markers"
+        TDD_ERROR_MSG="Missing [RED] or [GREEN] commit with changes for $story_id"
         log_error "TDD check failed: $TDD_ERROR_MSG"
         return 1
     fi
 
-    # Verify chronological order: RED → GREEN (→ BLUE optional)
-    if echo "$phases" | grep -q "\[BLUE\]"; then
-        if ! echo "$phases" | grep -qE "\[RED\].*\[GREEN\].*\[BLUE\]"; then
-            TDD_ERROR_MSG="Invalid phase order: must be RED → GREEN → BLUE"
+    # Verify chronological order: RED → GREEN (→ REFACTOR optional)
+    if echo "$phases" | grep -q "\[REFACTOR\]"; then
+        if [[ $phases == *"[REFACTOR]"*"[GREEN]"* ]] || ! echo "$phases" | grep -qE "\[RED\].*\[GREEN\].*\[REFACTOR\]"; then
+            TDD_ERROR_MSG="Invalid phase order: must be RED → GREEN → REFACTOR"
             log_error "TDD check failed: $TDD_ERROR_MSG"
             return 1
         fi
-        log_info "TDD phases verified: RED → GREEN → BLUE"
+        log_info "TDD phases verified: RED → GREEN → REFACTOR"
     else
         if ! echo "$phases" | grep -qE "\[RED\].*\[GREEN\]"; then
             TDD_ERROR_MSG="Invalid phase order: must be RED → GREEN"
@@ -730,8 +739,10 @@ main() {
         export STORY_ATTEMPT_NUM="$attempt_num"  # Make available to kanban_update
         log_info "Story attempt $attempt_num"
 
-        # Record commit count before execution
+        # Record commit count and story status before execution
         local commits_before=$(git rev-list --count HEAD)
+        local status_before
+        status_before=$(story_status "$story_id")
 
         # Record LEARNINGS.md hash before execution (compound learning check)
         local learnings_hash_before=""
@@ -742,7 +753,10 @@ main() {
         tdd_lock_begin
 
         # Execute story
-        if execute_story "$story_id" "$details"; then
+        local execute_rc=0
+        execute_story "$story_id" "$details" || execute_rc=$?
+        restore_story_status "$story_id" "$status_before"
+        if [ $execute_rc -eq 0 ]; then
             log_info "Story execution completed"
 
             # Check if agent updated LEARNINGS.md (compound learning discipline)
@@ -767,9 +781,8 @@ main() {
                 check_tdd_commits "$story_id" "$commits_before" || tdd_check_result=$?
 
                 if [ $tdd_check_result -eq 2 ]; then
-                    # No commits made - check if story was already complete
-                    local current_status=$(jq -r --arg sid "$story_id" '.stories[] | select(.id == $sid) | .status' "$PRD_JSON")
-                    if [ "$current_status" == "passed" ]; then
+                    # No commits made - check if story was already complete before the run
+                    if [ "$status_before" == "passed" ]; then
                         # Story was verified as complete (no new work needed)
                         kanban_update "$story_id" "done"
                         log_progress "$iteration" "$story_id" "PASS" "Verified as already complete" "$STORY_SESSION_ID"

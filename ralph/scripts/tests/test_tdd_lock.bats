@@ -86,7 +86,7 @@ printf "@test \"answer\" { grep -qx 42 answer; }\n" > tests/answer.bats; green'
 }
 
 @test "a refactor step that changes the test stops the story" {
-    story 'red; green; echo "# tidy" >> tests/answer.bats; commit "refactor(STORY-001): tidy [BLUE]"'
+    story 'red; green; echo "# tidy" >> tests/answer.bats; commit "refactor(STORY-001): tidy [REFACTOR]"'
     loop
     [ "$(status_of)" = failed ] || { echo "$output"; false; }
     ! grep -q tidy tests/answer.bats
@@ -251,9 +251,9 @@ echo 41 > answer; commit "feat(STORY-001): answer [RED] [GREEN]"'
 }
 
 @test "[GREEN], then a [RED] that only adds a note, then [GREEN] does not pass" {
-    story 'echo 42 > answer; commit "feat(STORY-001) [GREEN]"
-echo n > note; commit "test(STORY-001) [RED]"
-echo m >> note; commit "feat(STORY-001) [GREEN]"'
+    story 'echo 42 > answer; commit "feat(STORY-001): answer [GREEN]"
+echo n > note; commit "test(STORY-001): note [RED]"
+echo m >> note; commit "feat(STORY-001): note [GREEN]"'
     loop
     [ "$(status_of)" != passed ] || { echo "$output"; false; }
     [[ $output == *"[GREEN] before the first [RED]"* ]]
@@ -263,7 +263,7 @@ echo m >> note; commit "feat(STORY-001) [GREEN]"'
     story 'echo 42 > answer; commit "chore(STORY-001): mark done"'
     loop
     [ "$(status_of)" != passed ] || { echo "$output"; false; }
-    [[ $output == *"No [RED] commit in this run"* ]]
+    [[ $output == *"need 2+ (RED + GREEN)"* ]]
 }
 
 @test "verify fails when there is no lock commit" {
@@ -279,4 +279,16 @@ printf "@test \\"x\\" { true; }\\n" > checks/answer_check; green'
     loop
     [ "$(status_of)" != passed ] || { echo "$output"; false; }
     [[ $output == *"symbolic link"*"tests/answer.bats"* ]]
+}
+
+@test "a run without a commit that sets its own status to passed does not pass" {
+    story 'echo 42 > answer; sed -i "s/pending/passed/" ralph/docs/prd.json'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+}
+
+@test "an amend that keeps the commit count and sets the status to passed does not pass" {
+    story 'echo 42 > answer; git add -A; git commit -q --amend -m base; sed -i "s/pending/passed/" ralph/docs/prd.json'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
 }

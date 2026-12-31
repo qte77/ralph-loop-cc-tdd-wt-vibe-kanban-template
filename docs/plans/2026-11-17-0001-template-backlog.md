@@ -49,7 +49,7 @@ below.
 
 **Watch-outs:**
 
-- `make test_bats` reports success when `bats` is missing; the CI job installs a pinned `bats` first.
+- `make test_bats` fails when `bats` is missing; the CI job installs a pinned `bats` first.
 
 ## Source map
 
