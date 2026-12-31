@@ -715,6 +715,10 @@ Skipped for STORY-000 (foundation story — see `ralph.sh`'s
 
 `ralph/scripts/lib/tdd_lock.sh`, after the commit checks:
 
+- The lock point is the last `[RED]` commit before the first `[GREEN]` commit
+  that follows a `[RED]`; one commit may carry both labels. A run with a
+  `[GREEN]` and no `[RED]` is rejected, and so is one that deletes (or renames) a
+  locked file up to that point.
 - Each test file that the story added or changed up to its `[RED]` commit is run
   on that commit, in a temporary worktree, and must fail. `*.bats` files run with
   `bats`; other files with the scaffold adapter's `_scaffold_test <file>`, and
@@ -726,11 +730,33 @@ Skipped for STORY-000 (foundation story — see `ralph.sh`'s
   the story call and after every fix attempt. A change is restored (a copy stays
   under `RALPH_TMP_DIR`), the story is marked `failed` and this run does not try
   it again.
+- A locked file that validation itself changed (a formatter with `--fix`, a
+  generated file under `tests/`) is restored before the next fix call, and the
+  story goes on.
 
-Limits: the check is per test file, not per test case. A test that fails at
-`[RED]` for a reason other than the missing code (a missing tool or service in
-the temporary worktree) counts as red. Makefile targets and scaffold adapters,
-which decide which tests `make validate` runs, are not locked.
+Limits:
+
+- The check is per test file, not per test case.
+- A test that fails at `[RED]` for a reason other than the missing code (a missing
+  tool or service in the temporary worktree) counts as red. `uv run pytest` syncs
+  the environment first: a failed sync counts as red too, and a sync that runs
+  into the timeout is reported as "does not fail".
+- The lock point is per iteration, not per story. A story that is retried after
+  failed validation still has its code on the branch, so the retry needs a new
+  `[RED]` test that fails against that code; a retry that only repairs the code is
+  rejected until the iteration limit. Up to its `[RED]` commit, a retry or a
+  later story may change earlier tests and settings.
+- A run with no `[RED]` and no `[GREEN]` commit is not locked.
+- Not locked: Makefile targets and scaffold adapters (they decide which tests
+  `make validate` runs), Jest settings in `package.json`, a `pyproject.toml`
+  below the project root, and a new git-ignored settings file other than
+  `conftest.py` and the pytest and tox files.
+- A change that the story or fix call makes to a locked file counts against the
+  story, also when a formatter that the agent ran made it.
+- When validation passes, what it changed is not checked; it stays in the working
+  tree.
+- Removing a protected file that git did not track before the story is not
+  noticed.
 
 ## Autonomous Operation
 
