@@ -214,6 +214,21 @@ get_next_story() {
     echo ""
 }
 
+# Status of a story in prd.json
+story_status() {
+    jq -r --arg sid "$1" '.stories[] | select(.id == $sid) | .status' "$PRD_JSON"
+}
+
+# Reset a story's status to its value before the run. Only the loop sets it:
+# an agent that writes status=passed would otherwise skip the TDD check.
+restore_story_status() {
+    local story_id="$1" before="$2" now
+    now=$(story_status "$story_id")
+    [ "$now" = "$before" ] && return 0
+    log_warn "$story_id status changed to '$now' during the run; reset to '$before'"
+    update_story_status "$story_id" "$before"
+}
+
 # Get story details
 get_story_details() {
     local story_id="$1"
@@ -723,8 +738,10 @@ main() {
         export STORY_ATTEMPT_NUM="$attempt_num"  # Make available to kanban_update
         log_info "Story attempt $attempt_num"
 
-        # Record commit count before execution
+        # Record commit count and story status before execution
         local commits_before=$(git rev-list --count HEAD)
+        local status_before
+        status_before=$(story_status "$story_id")
 
         # Record LEARNINGS.md hash before execution (compound learning check)
         local learnings_hash_before=""
@@ -735,7 +752,10 @@ main() {
         tdd_lock_begin
 
         # Execute story
-        if execute_story "$story_id" "$details"; then
+        local execute_rc=0
+        execute_story "$story_id" "$details" || execute_rc=$?
+        restore_story_status "$story_id" "$status_before"
+        if [ $execute_rc -eq 0 ]; then
             log_info "Story execution completed"
 
             # Check if agent updated LEARNINGS.md (compound learning discipline)
@@ -760,9 +780,8 @@ main() {
                 check_tdd_commits "$story_id" "$commits_before" || tdd_check_result=$?
 
                 if [ $tdd_check_result -eq 2 ]; then
-                    # No commits made - check if story was already complete
-                    local current_status=$(jq -r --arg sid "$story_id" '.stories[] | select(.id == $sid) | .status' "$PRD_JSON")
-                    if [ "$current_status" == "passed" ]; then
+                    # No commits made - check if story was already complete before the run
+                    if [ "$status_before" == "passed" ]; then
                         # Story was verified as complete (no new work needed)
                         kanban_update "$story_id" "done"
                         log_progress "$iteration" "$story_id" "PASS" "Verified as already complete" "$STORY_SESSION_ID"
