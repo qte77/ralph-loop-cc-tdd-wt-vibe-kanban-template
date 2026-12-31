@@ -153,3 +153,25 @@ arg() { grep -A1 -xF -- "$2" "$SEEN/args.$1" | sed -n 2p; }
     [ "$(status_of)" != passed ] || { echo "$output"; false; }
     grep -qF 'Test agent made a [GREEN] or [REFACTOR] commit' ralph/docs/progress.txt
 }
+
+@test "split mode: a weaker test that the code agent commits as [RED] is not the lock" {
+    export RALPH_TDD_MODE=split
+    step 1 'red'
+    step 2 'printf "@test \"answer\" { [ -f answer ]; }\n" > tests/answer.bats; commit "test(STORY-001): answer [RED]"; echo 0 > answer; commit "feat(STORY-001): answer [GREEN]"'
+    loop
+    [ "$(calls)" = 2 ] || { echo "$output"; false; }
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [[ $output == *"Locked test files changed after [RED]"* ]] || { echo "$output"; false; }
+    grep -qF 'grep -qx 42' tests/answer.bats
+}
+
+@test "split mode: a code agent that drops the test agent's commits stops the story" {
+    export RALPH_TDD_MODE=split
+    step 1 'red'
+    step 2 'git reset -q --hard HEAD~1; mkdir -p tests; printf "@test \"answer\" { [ -f answer ]; }\n" > tests/answer.bats; commit "test(STORY-001): answer [RED]"; echo 0 > answer; commit "feat(STORY-001): answer [GREEN]"'
+    loop
+    [ "$(calls)" = 2 ] || { echo "$output"; false; }
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    grep -qF "The test agent's commits are no longer in the history" ralph/docs/progress.txt \
+        || { cat ralph/docs/progress.txt; false; }
+}
