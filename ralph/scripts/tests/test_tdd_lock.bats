@@ -14,7 +14,7 @@ setup() {
     mkdir -p "$T/project/ralph/docs" "$T/project/tests" "$T/bin" "$T/tmp"
     cp -r "$ROOT/ralph/scripts" "$T/project/ralph/scripts"
     cp -r "$ROOT/ralph/docs/templates" "$T/project/ralph/docs/templates"
-    cd "$T/project"
+    cd "$T/project" || return
     printf 'validate:\n\t@test ! -e broken\nvalidate_quick: validate\n' > Makefile
     printf 'def fixture_marker():\n    pass\n' > tests/conftest.py
     printf '[project]\nname = "x"\n\n[tool.pytest.ini_options]\naddopts = "-v"\n' > pyproject.toml
