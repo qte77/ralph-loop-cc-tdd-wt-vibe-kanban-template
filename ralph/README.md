@@ -717,9 +717,11 @@ Skipped for STORY-000 (foundation story — see `ralph.sh`'s
 
 - One phase per commit: a subject with more than one phase marker is rejected.
   The lock point is the last `[RED]` commit before the first `[GREEN]` one. A run
-  without a `[RED]` commit, or with a `[GREEN]` before the first `[RED]`, is
-  rejected, and so is one that deletes (or renames) a locked file up to the lock
-  point. A run whose only commit marks a story as done is rejected too.
+  that adds to the commit count but has no `[RED]` commit is rejected (also one
+  with only a "mark done" commit), as is one with a `[GREEN]` before the first
+  `[RED]`, and one that deletes (or renames) a locked file up to the lock point.
+  A symbolic link at a locked path in the `[RED]` commit is rejected, because
+  only the link itself could be compared.
 - Each test file that the story added or changed up to its `[RED]` commit is run
   on that commit, in a temporary worktree, and must fail. `*.bats` files run with
   `bats`; other files with the scaffold adapter's `_scaffold_test <file>`, and
@@ -739,6 +741,15 @@ Skipped for STORY-000 (foundation story — see `ralph.sh`'s
 Limits:
 
 - The check is per test file, not per test case.
+- A run that does not raise the commit count (no new commit, or an amend) skips
+  these checks: the story passes if its status in `prd.json` is `passed`, which
+  the agent can write. A follow-up change (#160) resets that status.
+- A test file that validation never collects (for example `sandbox/test_never.py`
+  when `make validate` runs `pytest tests/`) is red at `[RED]` and never runs
+  again, so it satisfies the check for good.
+- Symbolic links at locked paths are rejected, also ones that were in the
+  repository before the story. A submodule or link named `tests`, `test` or
+  `__tests__` itself is not locked.
 - A test that fails at `[RED]` for a reason other than the missing code (a missing
   tool or service in the temporary worktree) counts as red. `uv run pytest` syncs
   the environment first: a failed sync counts as red too, and a sync that runs

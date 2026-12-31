@@ -101,16 +101,15 @@ Follow the project's testing best practices. Tests MUST be written and
     `git add . && git commit -m "refactor(STORY-XXX): fix edge cases [REFACTOR]"`
 
 **CRITICAL**: The Ralph loop counts your commits and checks for `[RED]`
-and `[GREEN]` markers. If these commits are missing, ALL your work will
-be reset and you must start over.
+and `[GREEN]` markers, one marker per commit. If these commits are
+missing, the story is not accepted.
 
-**Retry after quality failure**: If Ralph retries your story after quality
-checks failed, your prior `[RED]` and `[GREEN]` commits still exist. You
-only need a `[REFACTOR]` commit to fix the remaining issues — do NOT
-recreate `[RED]` or `[GREEN]`. Check git log to confirm they exist before
-deciding your approach. **The `[REFACTOR]` marker in square brackets is
-REQUIRED in the commit message:**
-`git commit -m "refactor(STORY-XXX): fix quality issue [REFACTOR]"`
+**Retry after quality failure**: Each attempt is checked on its own.
+Commits from an earlier attempt stay on the branch but do not count. A
+retry needs its own `[RED]` commit, with a new or changed test that fails
+against the code now on the branch, and then a `[GREEN]` commit that makes
+it pass. A `[REFACTOR]` commit alone is rejected. Do not weaken earlier
+tests.
 
 ## Quality Gates
 
