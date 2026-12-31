@@ -192,3 +192,50 @@ echo 0 > answer; commit "feat(STORY-001): answer [GREEN]"'
     [[ $output == *"Locked test files changed after [RED]"* ]] || { echo "$output"; false; }
     grep -qF 'grep -qx 42' tests/answer.bats
 }
+
+# A failed attempt must not hand a weakened test to the next one, whose test
+# agent could build its own [RED] on top of it
+
+@test "split mode: a code agent that weakens the test and skips [GREEN] is stopped" {
+    export RALPH_TDD_MODE=split
+    step 1 'red'
+    step 2 'printf "@test \"answer\" { [ -f answer ]; }\n" > tests/answer.bats; commit "chore: tidy"'
+    loop
+    [ "$(calls)" = 2 ] || { echo "$output"; false; }
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [[ $output == *"Locked test files changed after [RED]"* ]] || { echo "$output"; false; }
+    grep -qF 'grep -qx 42' tests/answer.bats
+}
+
+@test "split mode: a code agent that weakens the test and fails the lock check is stopped" {
+    export RALPH_TDD_MODE=split
+    step 1 'red'
+    step 2 'printf "@test \"answer\" { [ -f answer ]; }\n" > tests/answer.bats; echo 0 > answer; commit "feat(STORY-001): answer [GREEN] [REFACTOR]"'
+    loop
+    [ "$(calls)" = 2 ] || { echo "$output"; false; }
+    [[ $output == *"more than one phase marker"* ]] || { echo "$output"; false; }
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    grep -qF 'grep -qx 42' tests/answer.bats
+}
+
+@test "split mode: a code agent that weakens the test and then errors is stopped" {
+    export RALPH_TDD_MODE=split
+    step 1 'red'
+    step 2 'printf "@test \"answer\" { [ -f answer ]; }\n" > tests/answer.bats; exit 1'
+    loop
+    [ "$(calls)" = 2 ] || { echo "$output"; false; }
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [[ $output == *"Locked test files changed after [RED]"* ]] || { echo "$output"; false; }
+    grep -qF 'grep -qx 42' tests/answer.bats
+}
+
+@test "split mode: a code agent that errors without touching the tests is retried" {
+    export RALPH_TDD_MODE=split
+    step 1 'red'
+    step 2 'exit 1'
+    loop
+    [ "$(calls)" = 2 ] || { echo "$output"; false; }
+    [ "$(status_of)" = pending ] || { echo "$output"; false; }
+    [[ $output != *"Locked test files changed"* ]] || { echo "$output"; false; }
+    grep -qF 'FAIL' ralph/docs/progress.txt || { cat ralph/docs/progress.txt; false; }
+}
