@@ -267,7 +267,7 @@ record_keys() {
 }
 
 # make: ralph/scripts/ci/test_agent_job.bats, where a story reaches validation
-@test "in CI mode only the claude calls get the key, not git, its hooks or jq" {
+@test "in CI mode only the claude calls get the key, not git or jq, and state commits run no hooks" {
     make_loop_repo
     printf '#!/bin/sh\necho "hook key=${ANTHROPIC_API_KEY-unset}" >> "$KEYS_FILE"\n' > .git/hooks/pre-commit
     chmod +x .git/hooks/pre-commit
@@ -276,8 +276,47 @@ record_keys() {
     STUB_OUTPUT="$(result_json 4)"
     run bash ralph/scripts/ralph.sh 2
     [ "$status" -eq 0 ] || fail "$output"
+    # The only commits here are state commits, which run without the repo's
+    # hooks; a hook git starts would inherit git's environment, which the
+    # "git key=unset" line already covers
+    run grep -c '^hook ' "$KEYS_FILE"
+    [ "$output" = 0 ] || fail "a hook ran: $(cat "$KEYS_FILE")"
     run sort -u "$KEYS_FILE"
-    [ "$output" = $'claude key=dummy-key\ngit key=unset\nhook key=unset\njq key=unset' ] || fail "$output"
+    [ "$output" = $'claude key=dummy-key\ngit key=unset\njq key=unset' ] || fail "$output"
+}
+
+@test "in CI mode a hook that the restore commit of locked tests runs gets no key" {
+    make_loop_repo
+    mkdir -p tests
+    printf 'validate:\n\t@true\nvalidate_quick: validate\n' > Makefile
+    git add -A
+    git commit -q -m "validate passes"
+    printf '#!/bin/sh\necho "hook key=${ANTHROPIC_API_KEY-unset}" >> "$KEYS_FILE"\n' > .git/hooks/pre-commit
+    chmod +x .git/hooks/pre-commit
+    # The first call writes a failing test, then weakens it in the green step.
+    # The agent's own commits run without the key, as under
+    # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB.
+    cat > "$BATS_TEST_TMP_DIR/story.sh" <<'SH'
+unset ANTHROPIC_API_KEY
+printf '@test "answer" { grep -qx 42 answer; }\n' > tests/answer.bats
+git add -A && git commit -q -m "test(STORY-001): answer [RED]"
+printf '@test "answer" { true; }\n' > tests/answer.bats
+echo 42 > answer
+git add -A && git commit -q -m "feat(STORY-001): answer [GREEN]"
+SH
+    mv "$BATS_TEST_TMP_DIR/bin/claude" "$BATS_TEST_TMP_DIR/bin/claude-stub"
+    printf '#!/usr/bin/env bash\nif [ ! -e "$BATS_TEST_TMP_DIR/ran" ]; then\n    : > "$BATS_TEST_TMP_DIR/ran"\n    (. "$BATS_TEST_TMP_DIR/story.sh") < /dev/null > /dev/null\nfi\nexec claude-stub "$@"\n' \
+        > "$BATS_TEST_TMP_DIR/bin/claude"
+    chmod +x "$BATS_TEST_TMP_DIR/bin/claude"
+    record_keys
+    export ANTHROPIC_API_KEY=dummy-key STUB_OUTPUT
+    STUB_OUTPUT="$(result_json 1)"
+    run bash ralph/scripts/ralph.sh 1
+    git log --format=%s | grep -qx 'revert(STORY-001): restore locked tests' || fail "no restore commit: $output"
+    run sort -u "$KEYS_FILE"
+    [[ $output == *"hook key=unset"* ]] || fail "the hook did not run: $output"
+    [[ $output != *"hook key=dummy-key"* ]] || fail "$output"
+    [[ $output != *"git key=dummy-key"* ]] || fail "$output"
 }
 
 @test "outside CI mode the key stays in the loop's environment" {
