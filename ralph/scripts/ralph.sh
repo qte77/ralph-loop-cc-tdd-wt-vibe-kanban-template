@@ -246,6 +246,7 @@ story_status() {
 # only its own writes count. A variable, because an agent can rewrite any
 # file, a copy under RALPH_TMP_DIR included.
 PRD_TRUSTED=""
+PRD_MODE=644
 
 # Read prd.json into PRD_READ byte for byte: a sentinel keeps the trailing
 # newlines that $() drops, and a NUL byte, which a variable cannot hold,
@@ -264,6 +265,13 @@ prd_trust() {
         exit 1
     fi
     PRD_TRUSTED=$PRD_READ
+    # The file's mode, for the temporary files that replace it (mktemp makes
+    # them 600). GNU stat first, then BSD stat; 644 if neither gives one.
+    PRD_MODE=$(stat -c %a "$PRD_JSON" 2>/dev/null || stat -f %Lp "$PRD_JSON" 2>/dev/null) || PRD_MODE=644
+    case $PRD_MODE in
+        [0-7][0-7][0-7] | [0-7][0-7][0-7][0-7]) ;;
+        *) PRD_MODE=644 ;;
+    esac
 }
 
 # A temporary file next to prd.json, so the final move is a rename
@@ -275,6 +283,7 @@ prd_tmp() {
 # a directory there stops the loop.
 prd_replace() {
     local tmp="$1"
+    chmod "$PRD_MODE" "$tmp" 2>/dev/null || true
     [ ! -L "$PRD_JSON" ] || rm -f "$PRD_JSON"
     if [ -d "$PRD_JSON" ] || ! mv -f "$tmp" "$PRD_JSON"; then
         rm -f "$tmp"
