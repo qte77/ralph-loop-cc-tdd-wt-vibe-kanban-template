@@ -42,6 +42,7 @@ STUB
     inject_shared_prompt_sections() { :; }
     adapter_env_setup() { :; }
     count_validation_errors() { echo 1; }
+    prd_restore() { :; }
 
     RALPH_TMP_DIR="$BATS_TEST_TMP_DIR"
     PROMPT_FILE="$BATS_TEST_TMP_DIR/prompt.md"
