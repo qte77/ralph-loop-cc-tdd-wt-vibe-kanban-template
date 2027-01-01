@@ -181,6 +181,16 @@ ln -sf ../../../outside.json ralph/docs/prd.json"
     [ -z "$(git status --porcelain -- ralph/docs/prd.json)" ]
 }
 
+@test "a run that puts a named pipe at prd.json does not hang the loop" {
+    project
+    story "rm ralph/docs/prd.json && mkfifo ralph/docs/prd.json"
+    run timeout 60 bash ralph/scripts/ralph.sh 1
+    [ "$status" -ne 124 ] || { echo "$output"; false; }
+    [ -f ralph/docs/prd.json ] && [ ! -p ralph/docs/prd.json ] || { echo "$output"; false; }
+    [ "$(status_of)" = pending ]
+    [ -z "$(git status --porcelain -- ralph/docs/prd.json)" ]
+}
+
 @test "a run that writes invalid JSON into prd.json does not stop the loop" {
     project
     story "echo '{' > ralph/docs/prd.json"
