@@ -831,7 +831,7 @@ Limits:
   or source file, `eol=crlf` on a fixture, a sparse-checkout pattern that leaves a
   file out, or a file that a filter writes as a side effect can make the test fail
   only in that checkout, so a `[RED]` test that passes against its commit counts as
-  red. A follow-up issue tracks this.
+  red. Tracked in #166.
 - A restore checks the file out through the repository's attributes, so a smudge
   filter or line-ending setting still applies to what is written back; the story
   stops either way.
