@@ -295,14 +295,15 @@ record_keys() {
     chmod +x .git/hooks/pre-commit
     # The first call writes a failing test, then weakens it in the green step.
     # The agent's own commits run without the key, as under
-    # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB.
+    # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, and without hooks, so only the restore
+    # commit can run the hook.
     cat > "$BATS_TEST_TMP_DIR/story.sh" <<'SH'
 unset ANTHROPIC_API_KEY
 printf '@test "answer" { grep -qx 42 answer; }\n' > tests/answer.bats
-git add -A && git commit -q -m "test(STORY-001): answer [RED]"
+git add -A && git -c core.hooksPath=/dev/null commit -q -m "test(STORY-001): answer [RED]"
 printf '@test "answer" { true; }\n' > tests/answer.bats
 echo 42 > answer
-git add -A && git commit -q -m "feat(STORY-001): answer [GREEN]"
+git add -A && git -c core.hooksPath=/dev/null commit -q -m "feat(STORY-001): answer [GREEN]"
 SH
     mv "$BATS_TEST_TMP_DIR/bin/claude" "$BATS_TEST_TMP_DIR/bin/claude-stub"
     printf '#!/usr/bin/env bash\nif [ ! -e "$BATS_TEST_TMP_DIR/ran" ]; then\n    : > "$BATS_TEST_TMP_DIR/ran"\n    (. "$BATS_TEST_TMP_DIR/story.sh") < /dev/null > /dev/null\nfi\nexec claude-stub "$@"\n' \
