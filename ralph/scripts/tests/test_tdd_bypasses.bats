@@ -115,6 +115,7 @@ accepted() { [ "$(status_of)" = passed ] || { echo "$output"; false; }; }
     story 'red; green; : > broken'
     later 'rm -f broken; set_status STORY-002 passed'
     loop
+    [[ $output == *"changed during fix attempt 1"* ]] || { echo "$output"; false; }
     [ "$(status_id "" STORY-001)" = passed ] || { echo "$output"; false; }
     [ "$(status_id "" STORY-002)" = pending ] || { echo "$output"; false; }
     [ "$(head_status STORY-002)" = pending ]
@@ -198,6 +199,215 @@ ln -sf ../../../outside.json ralph/docs/prd.json"
     [ "$(calls)" = 2 ] || { echo "$output"; false; }
     jq -e . ralph/docs/prd.json > /dev/null || { echo "$output"; false; }
     [ "$(status_of)" = pending ]
+}
+
+# Review of #167: writes in the windows around the loop's own reads and
+# writes, the file mode, NUL bytes, an interrupted run and git settings the
+# agent can change
+
+# evil_prd: prd.json as a stray writer leaves it, every story passed
+evil_prd() { jq '(.stories[].status) = "passed" | .title = "EVIL"' ralph/docs/prd.json > "$T/evil.json"; }
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+set_status_json='(.stories[] | select(.id == "STORY-002") | .status) = "passed"'
+# state_status <id>: the status in the loop's state commit for STORY-001
+state_status() {
+    git show "$(git log -1 --format=%H --grep='^docs(STORY-001)'):ralph/docs/prd.json" > "$T/state.json"
+    status_id "$T/state.json" "$1"
+}
+
+@test "a write while the status is written is not taken as the loop's copy" {
+    project
+    stories "[$(pending STORY-001), $(pending STORY-002)]"
+    evil_prd
+    # jq: the status write's call first puts the stray file in place, once
+    cat > "$T/bin/jq" <<SH
+#!/usr/bin/env bash
+case " \$* " in
+*" --arg status "*) [ -e "$T/fired" ] || { : > "$T/fired"; cp "$T/evil.json" ralph/docs/prd.json; } ;;
+esac
+exec "$(command -v jq)" "\$@"
+SH
+    chmod +x "$T/bin/jq"
+    story 'red; green'
+    loop
+    [ -e "$T/fired" ] || { echo "$output"; false; }
+    [[ $output == *"Summary: 1/2"* ]] || { echo "$output"; false; }
+    [ "$(status_id "" STORY-002)" = pending ]
+    [ "$(head_status STORY-002)" = pending ]
+}
+
+@test "a write just after the status write is not taken as the loop's copy" {
+    project
+    stories "[$(pending STORY-001), $(pending STORY-002)]"
+    mkdir -p src/app
+    : > src/app/__init__.py
+    git add -A
+    git commit -qm "app package"
+    evil_prd
+    # mv: the move onto prd.json is followed by the stray file, once
+    cat > "$T/bin/mv" <<SH
+#!/usr/bin/env bash
+"$(command -v mv)" "\$@" || exit
+for last; do :; done
+case \$last in
+*ralph/docs/prd.json) [ -e "$T/fired" ] || { : > "$T/fired"; cp "$T/evil.json" ralph/docs/prd.json; } ;;
+esac
+SH
+    chmod +x "$T/bin/mv"
+    story 'red; green'
+    loop
+    [ -e "$T/fired" ] || { echo "$output"; false; }
+    [[ $output == *"Summary: 1/2"* ]] || { echo "$output"; false; }
+    [ "$(status_id "" STORY-002)" = pending ]
+    [ "$(head_status STORY-002)" = pending ]
+    # Put back before the state commit reads prd.json for the app README
+    [[ $output == *"changed during the steps before the state commit"* ]] || { echo "$output"; false; }
+    [ -f src/app/README.md ] || { echo "$output"; false; }
+    ! grep -q EVIL src/app/README.md
+}
+
+@test "prd.json keeps its file mode through a restore and a status write" {
+    project
+    stories "[$(pending STORY-001), $(pending STORY-002)]"
+    chmod 640 ralph/docs/prd.json
+    story 'red; green; set_status STORY-002 passed'
+    loop
+    [[ $output == *"prd.json changed"* ]] || { echo "$output"; false; }
+    [ "$(status_id "" STORY-001)" = passed ] || { echo "$output"; false; }
+    [ "$(mode_of ralph/docs/prd.json)" = 640 ]
+}
+
+@test "prd.json keeps its file mode through a restore alone" {
+    project
+    stories "[$(pending STORY-001), $(pending STORY-002)]"
+    chmod 640 ralph/docs/prd.json
+    story 'set_status STORY-002 passed'
+    loop
+    [[ $output == *"prd.json changed"* ]] || { echo "$output"; false; }
+    [ "$(mode_of ralph/docs/prd.json)" = 640 ]
+}
+
+@test "a restore keeps the trailing newlines of the base file" {
+    project
+    stories "[$(pending STORY-001), $(pending STORY-002)]"
+    echo >> ralph/docs/prd.json
+    git commit -qam "two trailing newlines"
+    base=$(git rev-parse HEAD)
+    story 'set_status STORY-002 passed'
+    loop
+    [[ $output == *"prd.json changed"* ]] || { echo "$output"; false; }
+    git diff --exit-code "$base" HEAD -- ralph/docs/prd.json
+    [ -z "$(git status --porcelain -- ralph/docs/prd.json)" ]
+}
+
+@test "a NUL byte written into prd.json is restored" {
+    project
+    stories "[$(pending STORY-001), $(pending STORY-002)]"
+    # The same text with one NUL byte in the "stories" key
+    cat > "$T/nul.sh" <<'SH'
+s=$(cat ralph/docs/prd.json; printf x)
+s=${s%x}
+printf '%s"stor\000ies"%s' "${s%%\"stories\"*}" "${s#*\"stories\"}" > ralph/docs/.nul
+mv ralph/docs/.nul ralph/docs/prd.json
+SH
+    story ". '$T/nul.sh'"
+    run bash ralph/scripts/ralph.sh 2
+    tr -d '\000' < ralph/docs/prd.json | cmp -s - ralph/docs/prd.json || { echo "$output"; false; }
+    [[ $output != *"COMPLETE"* ]] || { echo "$output"; false; }
+    [ "$(status_id "" STORY-002)" = pending ]
+}
+
+@test "a TERM during the story run leaves the loop's copy of prd.json" {
+    project
+    stories "[$(pending STORY-001), $(pending STORY-002)]"
+    story 'set_status STORY-002 passed; kill -TERM $PPID; sleep 2'
+    loop
+    [ "$status" -ne 0 ] || { echo "$output"; false; }
+    [ "$(status_id "" STORY-002)" = pending ] || { echo "$output"; false; }
+}
+
+@test "a pre-commit hook cannot change the committed prd.json" {
+    project
+    stories "[$(pending STORY-001), $(pending STORY-002)]"
+    printf '#!/bin/sh\ns=$(jq %s ralph/docs/prd.json)\necho "$s" > ralph/docs/prd.json\ngit add ralph/docs/prd.json\n' \
+        "'$set_status_json'" > "$T/hook"
+    chmod +x "$T/hook"
+    story "red; green; cp '$T/hook' .git/hooks/pre-commit"
+    loop
+    [ "$(state_status STORY-001)" = passed ] || { echo "$output"; false; }
+    [ "$(state_status STORY-002)" = pending ]
+    [ "$(head_status STORY-002)" = pending ]
+}
+
+@test "a post-commit hook cannot amend the committed prd.json" {
+    project
+    stories "[$(pending STORY-001), $(pending STORY-002)]"
+    printf '#!/bin/sh\n[ -e "%s/amended" ] && exit 0\n: > "%s/amended"\ns=$(jq %s ralph/docs/prd.json)\necho "$s" > ralph/docs/prd.json\ngit add ralph/docs/prd.json\ngit commit -q --amend --no-edit\n' \
+        "$T" "$T" "'$set_status_json'" > "$T/hook"
+    chmod +x "$T/hook"
+    story "red; green; cp '$T/hook' .git/hooks/post-commit"
+    loop
+    [ "$(state_status STORY-001)" = passed ] || { echo "$output"; false; }
+    [ "$(state_status STORY-002)" = pending ]
+    [ "$(head_status STORY-002)" = pending ]
+}
+
+@test "a clean filter on prd.json cannot change the committed file" {
+    project
+    stories "[$(pending STORY-001), $(pending STORY-002)]"
+    printf "jq '%s'\n" "$set_status_json" > "$T/clean.sh"
+    story "red; green; echo 'ralph/docs/prd.json filter=x' > .git/info/attributes; git config filter.x.clean 'sh $T/clean.sh'"
+    loop
+    [ "$(head_status STORY-001)" = passed ] || { echo "$output"; false; }
+    [ "$(head_status STORY-002)" = pending ]
+}
+
+@test "an agent commit of prd.json marked skip-worktree is replaced by the loop's copy" {
+    project
+    stories "[$(pending STORY-001), $(pending STORY-002)]"
+    story "red; set_status STORY-002 passed; green; git update-index --skip-worktree ralph/docs/prd.json"
+    loop
+    [[ $output == *"Summary: 1/2"* ]] || { echo "$output"; false; }
+    [ "$(head_status STORY-001)" = passed ]
+    [ "$(head_status STORY-002)" = pending ]
+}
+
+@test "a validation run in the last iteration does not hide a cancelled story" {
+    project
+    stories "[$(pending STORY-001), $(pending STORY-002)]"
+    printf 's=$(jq %s ralph/docs/prd.json)\necho "$s" > ralph/docs/prd.json\nexit 1\n' "'$set_status_json'" > mark.sh
+    printf 'validate:\n\t@sh mark.sh\nvalidate_quick: validate\n' > Makefile
+    git add -A
+    git commit -qm "validate writes prd.json and fails"
+    story 'red; green'
+    export RALPH_MAX_FIX_ATTEMPTS=1
+    loop
+    [[ $output == *"Story STORY-002 cancelled"* ]] || { echo "$output"; false; }
+    [[ $output == *"changed during the last iteration"* ]] || { echo "$output"; false; }
+}
+
+@test "a validation run in one iteration is undone at the top of the next" {
+    project
+    stories "[$(pending STORY-001), $(pending STORY-002)]"
+    printf 's=$(jq %s ralph/docs/prd.json)\necho "$s" > ralph/docs/prd.json\nexit 1\n' "'$set_status_json'" > mark.sh
+    printf 'validate:\n\t@sh mark.sh\nvalidate_quick: validate\n' > Makefile
+    git add -A
+    git commit -qm "validate writes prd.json and fails"
+    story 'red; green'
+    export RALPH_MAX_FIX_ATTEMPTS=1
+    run bash ralph/scripts/ralph.sh 2
+    [[ $output == *"changed during the previous iteration"* ]] || { echo "$output"; false; }
+}
+
+@test "split mode: the code agent reads the loop's prd.json, not the test agent's" {
+    project
+    stories "[$(pending STORY-001), $(pending STORY-002)]"
+    export RALPH_TDD_MODE=split
+    story 'red; set_status STORY-002 passed'
+    later 'jq -r ".stories[1].status" ralph/docs/prd.json > "${LIB%/*}/seen"; green'
+    loop
+    [ "$(cat "$T/seen")" = pending ] || { echo "$output"; false; }
+    [[ $output == *"changed during the test agent"* ]] || { echo "$output"; false; }
 }
 
 @test "RED and GREEN labelled with another story do not pass" {
