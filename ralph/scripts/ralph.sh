@@ -798,6 +798,9 @@ commit_story_state() {
     local story_id="$1"
     local message="$2"
 
+    # Before generate_app_readme, which reads the title from prd.json
+    prd_restore "the steps before the state commit"
+
     # Generate/update application documentation
     # Reason: not in CI mode. They are files under src/ that no story asked for,
     # and the PR job rejects any change there.
@@ -809,7 +812,6 @@ commit_story_state() {
 
     # Commit state files (prd.json, progress.txt, README.md, example.py)
     log_info "Committing state files..."
-    prd_restore
     if ! prd_stage; then
         log_error "Cannot stage $PRD_JSON"
         return 1
@@ -1092,6 +1094,9 @@ main() {
         echo ""
     done
 
+    # Before the max-iterations block, which reads the statuses
+    prd_restore "the last iteration"
+
     if [ $iteration -eq $MAX_ITERATIONS ]; then
         log_warn "Reached maximum iterations ($MAX_ITERATIONS)"
 
@@ -1112,7 +1117,6 @@ main() {
     fi
 
     # Commit any remaining uncommitted tracking files
-    prd_restore
     # Staged first and compared in the index, so a filter on the working
     # file cannot hide a change
     prd_stage || log_error "Cannot stage $PRD_JSON"
