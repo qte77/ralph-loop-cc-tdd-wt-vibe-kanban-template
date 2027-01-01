@@ -27,6 +27,10 @@
 
 set -euo pipefail
 
+# The TDD checks name commits by hash: a replace ref or a grafts file made by an
+# agent must not change what git reads for them
+export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
+
 # Get script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -147,6 +151,14 @@ validate_environment() {
         echo "" >> "$PROGRESS_FILE"
     fi
 
+    case "${RALPH_TDD_MODE:-single}" in
+        single | split) ;;
+        *)
+            log_error "RALPH_TDD_MODE must be 'single' or 'split', not '$RALPH_TDD_MODE'"
+            exit 1
+            ;;
+    esac
+
     if ! command -v jq &> /dev/null; then
         log_error "jq is required but not installed"
         exit 1
@@ -168,17 +180,26 @@ validate_environment() {
     log_info "Environment validated successfully"
 }
 
-# Stories that this run does not try again (their locked tests were changed)
+# Stories that this run does not try again (their locked tests were changed,
+# or a stale [RED] blocks split mode)
 STOPPED_STORIES=" "
 
 stop_story() {
     local iteration="$1"
     local story_id="$2"
+    local reason="${3:-$TDD_LOCK_ERROR}"
     update_story_status "$story_id" "failed"
-    kanban_update "$story_id" "todo" "$TDD_LOCK_ERROR"
-    log_progress "$iteration" "$story_id" "FAIL" "$TDD_LOCK_ERROR" "$STORY_SESSION_ID"
+    kanban_update "$story_id" "todo" "$reason"
+    log_progress "$iteration" "$story_id" "FAIL" "$reason" "$STORY_SESSION_ID"
     STOPPED_STORIES+="$story_id "
     log_error "Story $story_id stopped"
+}
+
+# Split mode, an attempt that failed: if the code agent changed the locked
+# tests, restore them and stop the story (returns 0); else return 1
+stop_if_split_tests_changed() {
+    tdd_split_restore "$2" && return 1
+    stop_story "$1" "$2"
 }
 
 # Get next story with resolved dependencies (execute deps first)
@@ -389,6 +410,72 @@ inject_shared_prompt_sections() {
     fi
 }
 
+# True if the story's last TDD marker before this run is [RED]: an earlier
+# attempt left tests that the test agent will not write again
+_stale_red() {
+    local story_id="$1" subject last=""
+    while IFS=' ' read -r _ subject; do
+        [[ $subject == *"[RED]"* ]] && last=red
+        [[ $subject == *"[GREEN]"* || $subject == *"[REFACTOR]"* ]] && last=green
+    done < <(tdd_story_commits "$story_id" "$TDD_LOCK_BASE")
+    [ "$last" = red ]
+}
+
+# Split mode: the test agent's own call and session, before the code agent's.
+# Returns 1 if no code agent call may follow, 2 if the story must stop. Sets
+# TEST_SESSION_ID and, on failure, EXECUTE_ERROR. Needs CLAUDE_ARGS.
+run_test_agent() {
+    local story_id="$1" base_prompt="$2"
+    local log="$RALPH_TMP_DIR/execute_${story_id}_tests.log"
+    local model="${RALPH_MODEL:-$RALPH_TEST_MODEL}" prompt commits rc=0
+    TEST_SESSION_ID=$(ralph_new_session_id)
+    local session="$TEST_SESSION_ID"
+    prompt=$(mktemp) || return 1
+    {
+        cat "$base_prompt"
+        echo ""
+        echo "## Your Role: Test Agent"
+        echo ""
+        echo "This replaces the workflow above where they differ. Do the RED step only:"
+        echo "write the tests, commit them with the [RED] marker and stop. Another agent"
+        echo "writes the code. Do not write or change implementation code."
+    } > "$prompt"
+
+    log_info "Test agent: model $model, session $session"
+    run_cost_call "$log" \
+        claude -p --model "$model" --session-id "$session" "${CLAUDE_ARGS[@]}" < "$prompt" || rc=$?
+    rm "$prompt"
+    if [ "$rc" -ne 0 ]; then
+        EXECUTE_ERROR="Test agent error"
+        log_error "Test agent failed, log saved: $log"
+        return 1
+    fi
+    commits=$(tdd_story_commits "$story_id" "$TDD_LOCK_BASE..HEAD")
+    if [[ $commits != *"[RED]"* ]]; then
+        if _stale_red "$story_id"; then
+            # Reason: the retry would call the test agent again for nothing
+            EXECUTE_ERROR="Test agent made no [RED] commit; an earlier attempt left a [RED] without [GREEN]. Reset the story's commits by hand"
+            log_error "$EXECUTE_ERROR"
+            return 2
+        fi
+        EXECUTE_ERROR="Test agent made no [RED] commit"
+        log_error "$EXECUTE_ERROR - code agent not started"
+        return 1
+    fi
+    if [[ $commits == *"[GREEN]"* || $commits == *"[REFACTOR]"* ]]; then
+        EXECUTE_ERROR="Test agent made a [GREEN] or [REFACTOR] commit"
+        log_error "$EXECUTE_ERROR - code agent not started"
+        return 1
+    fi
+    if run_cost_exhausted; then
+        EXECUTE_ERROR="Run cost limit reached after the test agent"
+        return 1
+    fi
+    # Reason: the lock is chosen up to here, not from the code agent's commits
+    # shellcheck disable=SC2034  # TDD_SPLIT_HEAD is read by lib/tdd_lock.sh
+    TDD_SPLIT_HEAD=$(git rev-parse HEAD)
+}
+
 # Execute single story via Claude Code
 execute_story() {
     local story_id="$1"
@@ -405,12 +492,20 @@ execute_story() {
     # Fresh session id for this story execution (not `local`: the caller
     # reads it afterward to record it in progress.txt for resume)
     STORY_SESSION_ID=$(ralph_new_session_id)
+    EXECUTE_ERROR=""
 
-    # Model selection: explicit override or smart classification
+    # STORY-000 has no TDD steps to split
+    local split_mode=false
+    [ "${RALPH_TDD_MODE:-single}" != split ] || [ "$story_id" = "STORY-000" ] || split_mode=true
+
+    # Model selection: explicit override, split mode or smart classification
     local model
     if [ -n "${RALPH_MODEL}" ]; then
         model="$RALPH_MODEL"
         log_info "Using model: $model (explicit override via RALPH_MODEL)"
+    elif [ "$split_mode" = true ]; then
+        model="$RALPH_CODE_MODEL"
+        log_info "Using model: $model (code agent, split mode)"
     else
         model=$(classify_story "$title" "$description")
         log_info "Using model: $model (based on story complexity)"
@@ -435,6 +530,24 @@ execute_story() {
     # Set up scaffold environment (e.g., PYTHONPATH for Python projects)
     adapter_env_setup
     build_claude_args
+    if [ "$split_mode" = true ]; then
+        local test_rc=0
+        run_test_agent "$story_id" "$iteration_prompt" || test_rc=$?
+        if [ "$test_rc" -ne 0 ]; then
+            # The code agent's session was never used
+            STORY_SESSION_ID="$TEST_SESSION_ID"
+            rm "$iteration_prompt"
+            return "$test_rc"
+        fi
+        {
+            echo ""
+            echo "## Your Role: Code Agent"
+            echo ""
+            echo "This replaces the workflow above where they differ. The tests are committed"
+            echo "[RED] and locked. Do the GREEN step, then REFACTOR if needed. Do not write"
+            echo "or change tests."
+        } >> "$iteration_prompt"
+    fi
     log_info "Running Claude Code with story context..."
     if run_cost_call "$RALPH_TMP_DIR/execute_${story_id}.log" \
         claude -p --model "$model" --session-id "$STORY_SESSION_ID" "${CLAUDE_ARGS[@]}" < "$iteration_prompt"; then
@@ -776,6 +889,16 @@ main() {
                 log_progress "$iteration" "$story_id" "PASS" "Completed (dry-run, no validation)" "$STORY_SESSION_ID"
                 commit_story_state "$story_id" "dry-run completion (no validation)"
             else
+                # Split mode: the code agent must not have rewritten the test agent's commits
+                if ! tdd_split_intact; then
+                    local rewritten="$TDD_LOCK_ERROR"
+                    log_error "TDD check failed: $rewritten"
+                    # The test agent's commits are still in the object store
+                    tdd_split_restore "$story_id" || true
+                    stop_story "$iteration" "$story_id" "$rewritten"
+                    continue
+                fi
+
                 # Verify TDD commits were made (capture return code without triggering set -e)
                 local tdd_check_result=0
                 check_tdd_commits "$story_id" "$commits_before" || tdd_check_result=$?
@@ -799,6 +922,7 @@ main() {
                     fi
                 elif [ $tdd_check_result -ne 0 ]; then
                     # TDD verification failed
+                    stop_if_split_tests_changed "$iteration" "$story_id" && continue
                     kanban_update "$story_id" "todo" "TDD verification failed: $TDD_ERROR_MSG"
                     log_progress "$iteration" "$story_id" "FAIL" "TDD verification failed: $TDD_ERROR_MSG" "$STORY_SESSION_ID"
                     continue
@@ -807,8 +931,9 @@ main() {
                 # The new tests must fail at [RED] and be unchanged since
                 if [ "$story_id" != "STORY-000" ]; then
                     if ! tdd_lock_start "$story_id"; then
-                        kanban_update "$story_id" "todo" "TDD verification failed: $TDD_LOCK_ERROR"
                         log_error "TDD check failed: $TDD_LOCK_ERROR"
+                        stop_if_split_tests_changed "$iteration" "$story_id" && continue
+                        kanban_update "$story_id" "todo" "TDD verification failed: $TDD_LOCK_ERROR"
                         log_progress "$iteration" "$story_id" "FAIL" "TDD verification failed: $TDD_LOCK_ERROR" "$STORY_SESSION_ID"
                         continue
                     fi
@@ -858,10 +983,12 @@ main() {
                 # The last validation run may have rewritten locked files
                 tdd_lock_after_validation "$story_id"
             fi
-        else
-            kanban_update "$story_id" "todo" "Story execution failed - Claude returned error"
+        elif [ $execute_rc -eq 2 ]; then
+            stop_story "$iteration" "$story_id" "$EXECUTE_ERROR"
+        elif ! stop_if_split_tests_changed "$iteration" "$story_id"; then
+            kanban_update "$story_id" "todo" "Story execution failed - ${EXECUTE_ERROR:-Claude returned error}"
             log_error "Story execution failed"
-            log_progress "$iteration" "$story_id" "FAIL" "Execution error" "$STORY_SESSION_ID"
+            log_progress "$iteration" "$story_id" "FAIL" "${EXECUTE_ERROR:-Execution error}" "$STORY_SESSION_ID"
         fi
 
         echo ""

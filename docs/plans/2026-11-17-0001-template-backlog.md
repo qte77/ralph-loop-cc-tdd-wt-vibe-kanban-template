@@ -91,7 +91,7 @@ below.
 | 22 | Monitor | Cloud sessions for the loop | data | Revisit when cloud sessions support custom images or MCP forwarding |
 | 23 | Monitor | BDD workflow support (only TDD `[RED]`/`[GREEN]`/`[REFACTOR]` today) | data | Revisit when a BDD project needs Ralph |
 | 24 | Monitor | Cross-layer validation commands | data | Revisit when a project becomes multi-layer |
-| 25 | Deferred | Intra-story teams (test writer plus implementer on one story) | data | Revisit after inter-story teams are validated |
+| 25 | Shipped | ~~Intra-story teams (test writer plus implementer on one story)~~: `RALPH_TDD_MODE=split`, not yet run with a real model | data | `ralph/scripts/tests/test_tdd_split.bats` |
 | 26 | Deferred | Git worktrees for teams isolation, merged at wave boundaries | data | Revisit after scoped checks and wave checkpoints are validated |
 | 27 | Deferred | Automated impact-scope analysis after a story (removed identifiers still used in `tests/`) | data | Revisit after a second incident |
 | 28 | Deferred | Inline-snapshot drift detection (`pytest --inline-snapshot=review`) | data | Revisit when its output is stable for non-interactive use |

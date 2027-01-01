@@ -298,6 +298,8 @@ Centralized in `ralph/scripts/lib/config.sh`:
 
 - `RALPH_DEFAULT_MODEL="sonnet"` — Story implementation (complex logic)
 - `RALPH_SIMPLE_MODEL="haiku"` — Simple changes (docs, typos, formatting)
+- `RALPH_TEST_MODEL="opus"`, `RALPH_CODE_MODEL="sonnet"` — The two agents of
+  [split TDD mode](#split-tdd-mode)
 - `RALPH_FIX_MODEL="haiku"` — Validation error fixes
 - `RALPH_JUDGE_MODEL="sonnet"` — Claude-as-Judge evaluation
 
@@ -698,6 +700,47 @@ All stories must pass:
 - All tests (pytest)
 
 Via: `make validate`
+
+## Split TDD Mode
+
+`RALPH_TDD_MODE=single` (default): one agent per story does RED, GREEN and
+REFACTOR.
+
+`RALPH_TDD_MODE=split`: a test agent (Opus) writes and commits the failing
+tests, then a code agent (Sonnet) writes the code and refactors. Each runs in
+its own session. The TDD checks and the red test lock apply as in single mode.
+
+- The code agent is not started if the test agent fails, makes no `[RED]`
+  commit, also commits `[GREEN]` or `[REFACTOR]`, or uses up the run's cost
+  limit (CI mode). `progress.txt` names the reason.
+- If an earlier attempt left a `[RED]` without a `[GREEN]`, the test agent
+  writes no new one. The story then stops after the test agent's call instead
+  of retrying; reset the story's commits by hand.
+- The lock point is the test agent's last `[RED]` commit, recorded when the
+  test agent returns. A `[RED]` commit from the code agent is not a lock point,
+  so its test changes are restored and the story stops. If the test agent's
+  commits are no longer in the history after the code agent (reset, amend or
+  rebase), the story stops with that reason, and test changes are restored
+  from the test agent's last `[RED]` commit while git still has it.
+- If the attempt fails after the code agent ran (the TDD check, the lock check
+  or the code agent's call), the locked files are compared with the test
+  agent's last `[RED]` commit. A change is restored and the story stops, so the
+  next attempt does not start from changed tests. An attempt that left them as
+  they were is retried. If that `[RED]` commit can no longer be read (for
+  example, it was pruned), the story stops.
+- The loop runs git with `GIT_NO_REPLACE_OBJECTS=1` and `GIT_GRAFT_FILE=/dev/null`,
+  so a replace ref or a `.git/info/grafts` file made by an agent does not change
+  what the loop reads for the test agent's commits.
+- The code agent can change Makefile targets and scaffold adapters, which are
+  not locked (see [TDD Verification](#tdd-verification)).
+- A story takes two calls, each under its own `RALPH_COST_LIMIT`.
+- `RALPH_MODEL` overrides both agents. Story complexity routing is not used.
+- STORY-000 runs with one agent.
+- The roles are prompt instructions, not permissions. The lock restores test
+  changes; nothing stops the test agent from changing implementation code in a
+  `[RED]` commit.
+- `progress.txt` records the session id of the last agent that ran: the test
+  agent's if the code agent was not started, otherwise the code agent's.
 
 ## TDD Verification
 

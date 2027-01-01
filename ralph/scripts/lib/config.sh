@@ -54,6 +54,7 @@ RALPH_VALIDATION_TIMEOUT=${RALPH_VALIDATION_TIMEOUT:-300}  # Validation timeout 
 RALPH_VIBE_PORT=${RALPH_VIBE_PORT:-5173}  # Vibe Kanban port
 RALPH_DRY_RUN=${RALPH_DRY_RUN:-false}  # Skip TDD verification and quality checks
 RALPH_MODEL=${RALPH_MODEL:-}  # Override model for all story execution (bypasses classify_story)
+RALPH_TDD_MODE=${RALPH_TDD_MODE:-single}  # single: one agent per story; split: test agent, then code agent
 RALPH_INSTRUCTION=${RALPH_INSTRUCTION:-}  # Free-text steering injected into story prompt
 RALPH_REQUESTS_ENABLED=${RALPH_REQUESTS_ENABLED:-true}  # Inject ralph/REQUESTS.md into story and fix prompts; always off in CI mode
 RALPH_DESLOPIFY=${RALPH_DESLOPIFY:-false}  # Append quality-enforcement system prompt to claude calls
@@ -88,6 +89,10 @@ RALPH_DOCS_PATTERNS="^(docs?|documentation|readme|comments?)"
 RALPH_FIX_MODEL="haiku"
 RALPH_FIX_ERROR_THRESHOLD=${RALPH_FIX_ERROR_THRESHOLD:-20}
 RALPH_SIMPLE_MODEL="haiku"
+# shellcheck disable=SC2034  # read by ralph.sh in split mode
+RALPH_TEST_MODEL="opus"  # split mode: writes the tests
+# shellcheck disable=SC2034  # read by ralph.sh in split mode
+RALPH_CODE_MODEL="sonnet"  # split mode: writes code and refactors
 # Both pattern lists match whole words only, so list the word forms
 RALPH_SIMPLE_PATTERNS="fix(es)?|typos?|update.*docs?|small.*changes?|minor|format|style|cleanup|remove.*unused"
 

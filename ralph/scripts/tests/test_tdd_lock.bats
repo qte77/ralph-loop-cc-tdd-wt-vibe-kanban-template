@@ -292,3 +292,21 @@ printf "@test \\"x\\" { true; }\\n" > checks/answer_check; green'
     loop
     [ "$(status_of)" != passed ] || { echo "$output"; false; }
 }
+
+@test "the lock library ignores git replace refs when it is sourced on its own" {
+    printf '@test "answer" { grep -qx 42 answer; }\n' > tests/answer.bats
+    git add -A
+    git commit -qm "test(STORY-001): answer [RED]"
+    R=$(git rev-parse HEAD)
+    printf '@test "answer" { [ -f answer ]; }\n' > tests/answer.bats
+    git add -A
+    git replace "$R" "$(git commit-tree "$(git write-tree)" -p "$R^" -m "test(STORY-001): answer [RED]")"
+    log_error() { :; }
+    log_warn() { :; }
+    log_info() { :; }
+    . ralph/scripts/lib/tdd_lock.sh
+    TDD_LOCK_COMMIT=$R
+    run tdd_lock_verify STORY-001
+    [ "$status" -eq 1 ] || { echo "$output"; false; }
+    grep -qF 'grep -qx 42' tests/answer.bats
+}

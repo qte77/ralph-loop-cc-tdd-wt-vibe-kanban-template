@@ -9,15 +9,24 @@
 # Source order: common.sh → config.sh → adapter.sh → tdd_lock.sh
 #
 #   tdd_lock_begin                      before the story runs
+#   tdd_split_intact                    split mode, after the code agent: the test
+#                                       agent's commits are still in the history
+#   tdd_split_restore <story_id>        split mode, an attempt that failed: put
+#                                       back tests the code agent changed
 #   tdd_lock_start <story_id>           after it: find [RED], run its new tests
 #   tdd_lock_verify <story_id>          after green/blue and after every fix
 #                                       attempt; 0 unchanged, 1 changed and restored or no lock
 #   tdd_lock_after_validation <story_id>  the same after the loop's own
 #                                       validation, which is not the story's doing
 
+# The lock names commits by hash, so a replace ref or a grafts file must not change
+# what git reads for them. ralph.sh sets these too, before its first git call.
+export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
 TDD_LOCK_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TDD_LOCK_COMMIT=""
 TDD_LOCK_BASE=""
+# Split mode: HEAD when the test agent returned; the lock is chosen up to it
+TDD_SPLIT_HEAD=""
 declare -gA TDD_LOCK_UNTRACKED=()
 TDD_LOCK_ERROR=""
 
@@ -89,11 +98,42 @@ tdd_lock_begin() {
     TDD_LOCK_COMMIT=""
     TDD_LOCK_ERROR=""
     TDD_LOCK_BASE=$(git rev-parse HEAD)
+    TDD_SPLIT_HEAD=""
     TDD_LOCK_UNTRACKED=()
     local entry
     while IFS= read -r -d '' entry; do
         TDD_LOCK_UNTRACKED["$entry"]=1
     done < <(_tdd_untracked)
+}
+
+# Split mode: the test agent's commits must still be in the history after the
+# code agent ran; a rewrite (reset, amend, rebase) could replace its tests
+tdd_split_intact() {
+    [ -n "$TDD_SPLIT_HEAD" ] || return 0
+    git merge-base --is-ancestor "$TDD_SPLIT_HEAD" HEAD && return 0
+    TDD_LOCK_ERROR="The test agent's commits are no longer in the history (${TDD_SPLIT_HEAD:0:7})"
+    return 1
+}
+
+# Split mode, a failed attempt: the locked files are compared with the test
+# agent's last [RED] commit and restored, so the next attempt does not start
+# from tests the code agent changed. 0 unchanged or nothing to compare, 1 restored
+# or the lock cannot be read
+tdd_split_restore() {
+    local story_id="$1" hash subject lock=""
+    [ -n "$TDD_SPLIT_HEAD" ] || return 0
+    while IFS=' ' read -r hash subject; do
+        [[ $subject == *"[RED]"* ]] && lock="$hash"
+    done < <(tdd_story_commits "$story_id" "$TDD_LOCK_BASE..$TDD_SPLIT_HEAD")
+    # The test agent's [RED] was in this range when it returned: it is gone only
+    # if an agent removed the commits or changed their history
+    if [ -z "$lock" ]; then
+        TDD_LOCK_ERROR="The test agent's [RED] commit cannot be read"
+        log_error "$TDD_LOCK_ERROR"
+        return 1
+    fi
+    TDD_LOCK_COMMIT="$lock"
+    tdd_lock_verify "$story_id"
 }
 
 # Run one test file in the current directory
@@ -191,7 +231,14 @@ tdd_lock_start() {
     local entry
 
     # One phase per commit. The lock point is the last [RED] commit before the
-    # first [GREEN] one.
+    # first [GREEN] one; in split mode, the last one the test agent made, so a
+    # [RED] commit from the code agent cannot become the lock.
+    local -A by_test_agent=()
+    if [ -n "$TDD_SPLIT_HEAD" ]; then
+        while IFS= read -r hash; do
+            by_test_agent["$hash"]=1
+        done < <(git rev-list "$TDD_LOCK_BASE..$TDD_SPLIT_HEAD")
+    fi
     TDD_LOCK_COMMIT=""
     while IFS=' ' read -r hash subject; do
         if [[ $subject =~ $marker.*$marker ]]; then
@@ -199,6 +246,7 @@ tdd_lock_start() {
             return 1
         fi
         if [[ $subject == *"[RED]"* ]] && ! $green; then
+            [ -z "$TDD_SPLIT_HEAD" ] || [ -n "${by_test_agent[$hash]:-}" ] || continue
             lock="$hash"
         elif [[ $subject == *"[GREEN]"* ]]; then
             if [ -z "$lock" ]; then
