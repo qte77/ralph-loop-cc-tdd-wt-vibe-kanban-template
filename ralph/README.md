@@ -771,7 +771,10 @@ Skipped for STORY-000 (foundation story — see `ralph.sh`'s
   on that commit, in a temporary worktree, and must fail. `*.bats` files run with
   `bats`; other files with the scaffold adapter's `_scaffold_test <file>`, and
   `*.py` files without one with `uv run pytest` or `python3 -m pytest`. A file
-  with no runner does not count as failing.
+  with no runner does not count as failing. The check also fails when the
+  checkout writes a new test file differently from its blob (a smudge filter or a
+  line-ending setting). As after any failed check here, the story does not pass:
+  it stays pending and the agent is called again in the next iteration.
 - From then on test files, everything under `tests/`, `test/` or `__tests__/`,
   `conftest.py`, the test settings files and the pytest and coverage tables of
   `pyproject.toml` are locked at that commit. Later commits and the working tree are compared after
@@ -814,6 +817,24 @@ Limits:
   it is restored only afterwards.
 - Removing a protected file that git did not track before the story is not
   noticed.
+- Locked files are compared by their bytes on disk, without git's filters or
+  line-ending and `ident` conversion, because an agent can set the attributes and
+  config that drive them. A project whose test files differ on disk from what git
+  stores (Git LFS files under `tests/`, `core.autocrlf`, `eol=crlf`, `ident`,
+  `working-tree-encoding`) cannot pass a story. A new test file that differs fails
+  the red check, so the story is tried again in every iteration and the run spends
+  its iterations; any other locked file that differs counts as changed, and the
+  story is marked `failed`.
+- The red check compares only the new test files of the temporary `[RED]`
+  checkout with the commit. Other files there still go through the repository's
+  filters, line-ending settings and sparse checkout: a smudge filter on a fixture
+  or source file, `eol=crlf` on a fixture, a sparse-checkout pattern that leaves a
+  file out, or a file that a filter writes as a side effect can make the test fail
+  only in that checkout, so a `[RED]` test that passes against its commit counts as
+  red. Tracked in #166.
+- A restore checks the file out through the repository's attributes, so a smudge
+  filter or line-ending setting still applies to what is written back; the story
+  stops either way.
 
 ## Autonomous Operation
 

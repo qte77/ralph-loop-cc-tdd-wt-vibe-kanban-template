@@ -69,11 +69,13 @@ _tdd_test_settings() {
     return 0
 }
 
+# The bytes on disk, without filters or line-ending and ident conversion: the
+# attributes and config that drive them can be written by an agent
 _tdd_hash() {
     if [ -L "$1" ]; then
         printf '%s' "$(readlink "$1")" | git hash-object --stdin
     else
-        git hash-object --path="$1" -- "$1"
+        git hash-object --no-filters -- "$1"
     fi
 }
 
@@ -203,6 +205,12 @@ _tdd_require_red() {
 
     : > "$log"
     for file in "$@"; do
+        # A smudge filter could write another test than the commit holds
+        if [ "$(cd "$tree" && _tdd_hash "$file")" != "$(git rev-parse "$TDD_LOCK_COMMIT:$file")" ]; then
+            TDD_LOCK_ERROR="$file differs from the [RED] commit after checkout (a filter or line-ending setting)"
+            result=1
+            break
+        fi
         rc=0
         (
             cd "$tree" || exit 126
