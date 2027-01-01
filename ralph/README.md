@@ -795,24 +795,30 @@ Limits:
   iteration, before each status write and each state commit, before the reads at
   max iterations, after the story run, the test agent in split mode, each fix
   call and the progress compress call, and when the loop exits (TERM and INT
-  included). It computes each status write from its copy, stages its copy for
-  the state commits itself (so a clean filter or a skip-worktree flag does not
-  apply). The state commits (`docs(<story>)` and the final progress commit) run
-  without the repository's git hooks (pre-commit, commit-msg, post-commit),
-  because the agent can install a hook that rewrites or amends what they
-  record; `--no-verify` would still run post-commit. Other commits the loop
-  makes, such as the commit that restores locked tests, still run the hooks.
-  So a status (or any other
-  change) that an agent, a validation run, the compress call or a person writes
-  into `prd.json` during a run does not count; it is put back with a warning.
+  included). It computes each status write from its copy, and stages its copy
+  for the state commits itself (so a clean filter or a skip-worktree flag does
+  not apply), with the mode of the index entry. The state commits
+  (`docs(<story>)` and the final progress commit) and the calls that stage for
+  them run without the repository's git hooks (pre-commit, commit-msg,
+  post-commit, post-index-change), because the agent can install a hook that
+  stages, rewrites or amends what they record; `--no-verify` would still run
+  post-commit. Other commits the loop makes, such as the commit that restores
+  locked tests, still run the hooks. So a status (or any other change) that an
+  agent, a validation run, the compress call or a person writes into
+  `prd.json` during a run does not count; it is put back with a warning.
   What remains: a process the agent leaves running can still write the working
-  file between a restore and the next read (the Summary line, the next story
-  pick and the compound write-back count read the file), though its text is
-  never taken as the loop's copy or committed by the loop; a KILL skips the exit
-  restore, and the next run takes the file as it finds it; a commit by the agent
-  that contains `prd.json` stays in history, with the loop's copy committed on
-  top. The agent runs as the same user, so it can also change `ralph.sh` or the
-  Makefile; these checks do not cover that.
+  file between a restore and the next read (the max-iterations block, the count
+  in the final commit message, the Summary line, the next story pick and the
+  compound write-back count read the file). Its text is never taken as the
+  loop's copy, but it can also write the index or the branch: a blob it stages
+  between the loop's staging and the state commit is what that commit records,
+  and it can amend the commit afterwards. On TERM the exit restore runs at once,
+  while the agent may still be running, so the agent can write the file after
+  it; a KILL skips the exit restore. The next run takes the file as it finds
+  it, so after an interrupted run check `git diff ralph/docs/prd.json` first. A
+  commit by the agent that contains `prd.json` stays in history, with the
+  loop's copy committed on top. The agent runs as the same user, so it can also
+  change `ralph.sh` or the Makefile; these checks do not cover that.
 - A test file that validation never collects (for example `sandbox/test_never.py`
   when `make validate` runs `pytest tests/`) is red at `[RED]` and never runs
   again, so it satisfies the check for good.
