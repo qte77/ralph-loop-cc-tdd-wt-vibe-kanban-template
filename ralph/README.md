@@ -790,7 +790,7 @@ Limits:
 
 - The check is per test file, not per test case.
 - A run that does not raise the commit count (no new commit, or an amend) skips
-  these checks: the story passes only if its status was `passed` before the run.
+  these checks, and the story is tried again; it does not pass that way.
   The loop keeps its own copy of `prd.json` and puts it back at the top of each
   iteration, before each status write and each commit of the file, and after the
   story run, each fix call and the progress compress call, so a status (or any
