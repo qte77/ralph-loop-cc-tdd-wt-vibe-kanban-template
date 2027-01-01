@@ -314,6 +314,22 @@ prd_restore() {
     prd_replace "$tmp"
 }
 
+# Stage the loop's copy of prd.json itself. Not `git add`: it reads the
+# working file through filters and attributes the agent can set, and refuses
+# a path the agent marked skip-worktree.
+prd_stage() {
+    local blob
+    blob=$(printf '%s' "$PRD_TRUSTED" | git hash-object -w --no-filters --stdin) || return 1
+    git update-index --no-skip-worktree --no-assume-unchanged -- "$PRD_JSON" 2>/dev/null || true
+    git update-index --add --cacheinfo "100644,$blob,$PRD_JSON"
+}
+
+# git commit without hooks: the agent can install them, and a pre-commit or
+# post-commit hook could change what a state commit records
+state_commit() {
+    git -c core.hooksPath=/dev/null commit "$@"
+}
+
 # Get story details
 get_story_details() {
     local story_id="$1"
@@ -794,11 +810,15 @@ commit_story_state() {
     # Commit state files (prd.json, progress.txt, README.md, example.py)
     log_info "Committing state files..."
     prd_restore
-    git add "$PRD_JSON" "$PROGRESS_FILE"
+    if ! prd_stage; then
+        log_error "Cannot stage $PRD_JSON"
+        return 1
+    fi
+    git add "$PROGRESS_FILE"
     [ -n "$app_readme" ] && git add "$app_readme"
     [ -n "$app_example" ] && git add "$app_example"
 
-    if ! git commit -m "docs($story_id): $message"; then
+    if ! state_commit -m "docs($story_id): $message"; then
         log_warn "No state changes to commit"
         return 1
     fi
@@ -1093,14 +1113,17 @@ main() {
 
     # Commit any remaining uncommitted tracking files
     prd_restore
-    if ! git diff --quiet "$PRD_JSON" "$PROGRESS_FILE" 2>/dev/null; then
+    # Staged first and compared in the index, so a filter on the working
+    # file cannot hide a change
+    prd_stage || log_error "Cannot stage $PRD_JSON"
+    git add "$PROGRESS_FILE"
+    if ! git diff --cached --quiet -- "$PRD_JSON" "$PROGRESS_FILE" 2>/dev/null; then
         log_info "Committing final tracking file changes..."
-        git add "$PRD_JSON" "$PROGRESS_FILE"
 
         local total=$(jq '.stories | length' "$PRD_JSON")
         local passing=$(jq '[.stories[] | select(.status == "passed")] | length' "$PRD_JSON")
 
-        git commit -m "docs(ralph): update progress after loop completion
+        state_commit -m "docs(ralph): update progress after loop completion
 
 Summary: $passing/$total stories passing"
     fi
