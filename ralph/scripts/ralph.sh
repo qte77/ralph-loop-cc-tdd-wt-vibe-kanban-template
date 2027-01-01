@@ -889,6 +889,8 @@ main() {
 
     validate_environment
     prd_trust
+    # Also when the loop is stopped by a signal it can catch (TERM, INT, HUP)
+    trap 'prd_restore "the run before the loop exited"' EXIT
     init_log_dir
     run_cost_init
 
