@@ -14,7 +14,7 @@ setup() {
     mkdir -p "$T/project/ralph/docs" "$T/project/tests" "$T/bin" "$T/tmp" "$T/seen"
     cp -r "$ROOT/ralph/scripts" "$T/project/ralph/scripts"
     cp -r "$ROOT/ralph/docs/templates" "$T/project/ralph/docs/templates"
-    cd "$T/project"
+    cd "$T/project" || return
     printf 'validate:\n\t@true\nvalidate_quick: validate\n' > Makefile
     cat > ralph/docs/prd.json <<'JSON'
 {"stories":[{"id":"STORY-001","title":"Add the answer","description":"Write the answer file","status":"pending","depends_on":[]}]}
@@ -44,7 +44,7 @@ LIB
 step() { printf '. "$LIB"\n%s\n' "$2" > "$STEP.$1"; }
 loop() { run bash ralph/scripts/ralph.sh 1; }
 status_of() { jq -r '.stories[0].status' ralph/docs/prd.json; }
-calls() { ls "$SEEN" | grep -c '^args' || true; }
+calls() { local f n=0; for f in "$SEEN"/args.*; do [ -e "$f" ] && n=$((n + 1)); done; echo "$n"; }
 arg() { grep -A1 -xF -- "$2" "$SEEN/args.$1" | sed -n 2p; }
 
 @test "by default one agent does the whole story" {
@@ -114,6 +114,7 @@ arg() { grep -A1 -xF -- "$2" "$SEEN/args.$1" | sed -n 2p; }
     run_cost_exhausted() { true; }
     ralph_new_session_id() { echo id; }
     tdd_story_commits() { echo "abc test(STORY-001): t [RED]"; }
+    # shellcheck disable=SC2034  # read by run_test_agent
     CLAUDE_ARGS=() RALPH_TEST_MODEL=opus RALPH_MODEL="" TDD_LOCK_BASE=x
     echo prompt > "$T/base"
     local rc=0
@@ -124,6 +125,7 @@ arg() { grep -A1 -xF -- "$2" "$SEEN/args.$1" | sed -n 2p; }
 
 @test "split mode: a [RED] left by an earlier attempt stops the story after one test agent call" {
     export RALPH_TDD_MODE=split
+    # shellcheck source=/dev/null  # written by setup
     . "$LIB"
     red
     step 1 'true'
