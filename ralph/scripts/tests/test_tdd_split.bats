@@ -266,3 +266,17 @@ echo 0 > answer; commit "feat(STORY-001): answer [GREEN]"'
     grep -qF 'grep -qx 42' tests/answer.bats
     git diff --quiet HEAD -- tests/answer.bats
 }
+
+@test "split mode: a code agent that prunes the test agent's [RED] commit and errors is stopped, not retried" {
+    export RALPH_TDD_MODE=split
+    step 1 'red'
+    step 2 'printf "@test \"answer\" { [ -f answer ]; }\n" > tests/answer.bats; git add -A; git commit -q --amend --no-edit
+git reflog expire --expire=now --all; git gc -q --prune=now; exit 1'
+    step 3 'printf "@test \"more\" { [ -f more ]; }\n" > tests/more.bats; commit "test(STORY-001): more [RED]"'
+    step 4 'echo 0 > answer; echo > more; commit "feat(STORY-001): answer [GREEN]"'
+    run bash ralph/scripts/ralph.sh 2
+    [ "$(calls)" = 2 ] || { echo "$output"; false; }
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    grep -qF "The test agent's [RED] commit cannot be read" ralph/docs/progress.txt \
+        || { cat ralph/docs/progress.txt; false; }
+}
