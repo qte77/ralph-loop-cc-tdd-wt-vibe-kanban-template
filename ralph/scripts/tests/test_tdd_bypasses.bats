@@ -101,6 +101,7 @@ accepted() { [ "$(status_of)" = passed ] || { echo "$output"; false; }; }
     stories "[$(pending STORY-001), $(pending STORY-002)]"
     story 'red; green; set_status STORY-002 passed'
     loop
+    [[ $output == *"changed during the STORY-001 run"* ]] || { echo "$output"; false; }
     [ "$(status_id "" STORY-001)" = passed ] || { echo "$output"; false; }
     [ "$(status_id "" STORY-002)" = pending ] || { echo "$output"; false; }
     [ "$(head_status STORY-002)" = pending ]
@@ -133,6 +134,7 @@ SH
     git commit -qm "validate writes prd.json"
     story 'red; green'
     loop
+    [[ $output == *"changed during the run before the status write"* ]] || { echo "$output"; false; }
     [ "$(status_id "" STORY-001)" = passed ] || { echo "$output"; false; }
     [ "$(head_status STORY-002)" = pending ] || { echo "$output"; false; }
     [ "$(status_id "" STORY-002)" = pending ] || { echo "$output"; false; }
