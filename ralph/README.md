@@ -797,7 +797,12 @@ Limits:
   call and the progress compress call, and when the loop exits (TERM and INT
   included). It computes each status write from its copy, stages its copy for
   the state commits itself (so a clean filter or a skip-worktree flag does not
-  apply) and makes those commits without git hooks. So a status (or any other
+  apply). The state commits (`docs(<story>)` and the final progress commit) run
+  without the repository's git hooks (pre-commit, commit-msg, post-commit),
+  because the agent can install a hook that rewrites or amends what they
+  record; `--no-verify` would still run post-commit. Other commits the loop
+  makes, such as the commit that restores locked tests, still run the hooks.
+  So a status (or any other
   change) that an agent, a validation run, the compress call or a person writes
   into `prd.json` during a run does not count; it is put back with a warning.
   What remains: a process the agent leaves running can still write the working
