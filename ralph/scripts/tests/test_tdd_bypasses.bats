@@ -369,7 +369,8 @@ blob=\$(echo "\$s" | git hash-object -w --stdin)
 git update-index --cacheinfo "100644,\$blob,ralph/docs/prd.json"
 SH
     chmod +x "$T/hook"
-    story "red; green; cp '$T/hook' .git/hooks/post-index-change"
+    # Installed first, so the agent's own commits show that the hook runs
+    story "cp '$T/hook' .git/hooks/post-index-change; red; green"
     loop
     [ -s "$T/fired" ] || { echo "the hook never ran: $output"; false; }
     [ "$(state_status STORY-001)" = passed ] || { echo "$output"; false; }
