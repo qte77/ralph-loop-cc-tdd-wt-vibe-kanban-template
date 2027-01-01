@@ -790,8 +790,15 @@ Limits:
 
 - The check is per test file, not per test case.
 - A run that does not raise the commit count (no new commit, or an amend) skips
-  these checks: the story passes if its status in `prd.json` is `passed`, which
-  the agent can write. A follow-up change (#160) resets that status.
+  these checks: the story passes only if its status was `passed` before the run.
+  The loop keeps its own copy of `prd.json` and puts it back at the top of each
+  iteration, before each status write and each commit of the file, and after the
+  story run, each fix call and the progress compress call, so a status (or any
+  other change) that an agent, a validation run or the compress call writes into
+  `prd.json` does not count. Two gaps remain: a process the agent leaves running
+  can still write between the last restore and the state commit, and a commit by
+  the agent that contains `prd.json` stays in history (the next state commit
+  records the loop's copy).
 - A test file that validation never collects (for example `sandbox/test_never.py`
   when `make validate` runs `pytest tests/`) is red at `[RED]` and never runs
   again, so it satisfies the check for good.
