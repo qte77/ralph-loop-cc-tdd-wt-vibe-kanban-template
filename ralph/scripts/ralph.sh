@@ -240,14 +240,98 @@ story_status() {
     jq -r --arg sid "$1" '.stories[] | select(.id == $sid) | .status' "$PRD_JSON"
 }
 
-# Reset a story's status to its value before the run. Only the loop sets it:
-# an agent that writes status=passed would otherwise skip the TDD check.
-restore_story_status() {
-    local story_id="$1" before="$2" now
-    now=$(story_status "$story_id")
-    [ "$now" = "$before" ] && return 0
-    log_warn "$story_id status changed to '$now' during the run; reset to '$before'"
-    update_story_status "$story_id" "$before"
+# The loop's own copy of prd.json. Only the loop sets story statuses, but an
+# agent, a validation run or a process either leaves running can write the
+# file. The loop puts its copy back before it reads or writes prd.json, so
+# only its own writes count. A variable, because an agent can rewrite any
+# file, a copy under RALPH_TMP_DIR included.
+PRD_TRUSTED=""
+PRD_MODE=644
+
+# Read prd.json into PRD_READ byte for byte: a sentinel keeps the trailing
+# newlines that $() drops, and a NUL byte, which a variable cannot hold,
+# becomes \001, so it still differs from the loop's copy
+prd_read() {
+    PRD_READ=$(tr '\000' '\001' < "$PRD_JSON" && printf x) || true
+    case $PRD_READ in *x) PRD_READ=${PRD_READ%x}; return 0 ;; esac
+    PRD_READ=""
+    return 1
+}
+
+# Take prd.json as it is now as the loop's copy
+prd_trust() {
+    if ! prd_read; then
+        log_error "Cannot read $PRD_JSON"
+        exit 1
+    fi
+    PRD_TRUSTED=$PRD_READ
+    # The file's mode, for the temporary files that replace it (mktemp makes
+    # them 600). GNU stat first, then BSD stat; 644 if neither gives one.
+    PRD_MODE=$(stat -c %a "$PRD_JSON" 2>/dev/null || stat -f %Lp "$PRD_JSON" 2>/dev/null) || PRD_MODE=644
+    case $PRD_MODE in
+        [0-7][0-7][0-7] | [0-7][0-7][0-7][0-7]) ;;
+        *) PRD_MODE=644 ;;
+    esac
+}
+
+# A temporary file next to prd.json, so the final move is a rename
+prd_tmp() {
+    mktemp "$(dirname "$PRD_JSON")/.prd.json.XXXXXX"
+}
+
+# Move $1 onto prd.json. A symbolic link at that path is removed, not followed;
+# a directory there stops the loop.
+prd_replace() {
+    local tmp="$1"
+    chmod "$PRD_MODE" "$tmp" 2>/dev/null || true
+    [ ! -L "$PRD_JSON" ] || rm -f "$PRD_JSON"
+    if [ -d "$PRD_JSON" ] || ! mv -f "$tmp" "$PRD_JSON"; then
+        rm -f "$tmp"
+        log_error "Cannot write $PRD_JSON"
+        exit 1
+    fi
+}
+
+# Put the loop's copy back if prd.json differs from it. $1 names what ran
+# last, for the warning.
+prd_restore() {
+    local who="${1:-the run}" now="" changed="" tmp
+    if [ -f "$PRD_JSON" ] && [ ! -L "$PRD_JSON" ] && prd_read; then
+        now=$PRD_READ
+        [ "$now" = "$PRD_TRUSTED" ] && return 0
+    fi
+    # Stories whose status differs, from the text read above: the path is not
+    # opened again, since a link, named pipe or device there could block.
+    # Empty when prd.json was not a regular file or no longer parses.
+    if [ -n "$now" ]; then
+        changed=$(printf '%s\n%s\n' "$PRD_TRUSTED" "$now" | jq -rs \
+            '.[1] as $now | [.[0].stories[] as $s | select(([$now.stories[]? | select(.id == $s.id) | .status] | first) != $s.status) | $s.id] | join(" ")' \
+            2>/dev/null) || changed=""
+    fi
+    log_warn "prd.json changed during ${who}${changed:+ (status of $changed)}; restored the loop's copy"
+    tmp=$(prd_tmp)
+    printf '%s' "$PRD_TRUSTED" > "$tmp"
+    prd_replace "$tmp"
+}
+
+# Stage the loop's copy of prd.json itself. Not `git add`: it reads the
+# working file through filters and attributes the agent can set, and refuses
+# a path the agent marked skip-worktree.
+prd_stage() {
+    local blob mode
+    blob=$(printf '%s' "$PRD_TRUSTED" | git hash-object -w --no-filters --stdin) || return 1
+    state_git update-index --no-skip-worktree --no-assume-unchanged -- "$PRD_JSON" 2>/dev/null || true
+    # Keep the mode of the index entry; init.sh copies an executable template
+    mode=$(git ls-files -s -- "$PRD_JSON" | cut -c1-6)
+    [ "$mode" = 100755 ] || mode=100644
+    state_git update-index --add --cacheinfo "$mode,$blob,$PRD_JSON"
+}
+
+# git without hooks, for every call that stages or makes a state commit: the
+# agent can install hooks, and a pre-commit, post-commit or post-index-change
+# hook could change what a state commit records
+state_git() {
+    git -c core.hooksPath=/dev/null "$@"
 }
 
 # Get story details
@@ -261,19 +345,26 @@ update_story_status() {
     local story_id="$1"
     local new_status="$2"  # "passed" or "failed"
     local timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+    local tmp
 
-    jq --arg id "$story_id" \
+    prd_restore "the run before the status write"
+    # From the loop's copy, not from the file: a process left running could
+    # write it between the restore and the read
+    local new
+    new=$(printf '%s' "$PRD_TRUSTED" | jq --arg id "$story_id" \
        --arg status "$new_status" \
        --arg timestamp "$timestamp" \
        '(.stories[] | select(.id == $id) | .status) = $status |
-        (.stories[] | select(.id == $id) | .completed_at) = (if $status == "passed" then $timestamp else null end)' \
-       "$PRD_JSON" > "${PRD_JSON}.tmp"
+        (.stories[] | select(.id == $id) | .completed_at) = (if $status == "passed" then $timestamp else null end)') || return 1
+    tmp=$(prd_tmp)
+    printf '%s\n' "$new" > "$tmp"
 
-    if ! validate_prd_json "${PRD_JSON}.tmp"; then
-        rm -f "${PRD_JSON}.tmp"
+    if ! validate_prd_json "$tmp"; then
+        rm -f "$tmp"
         return 1
     fi
-    mv "${PRD_JSON}.tmp" "$PRD_JSON"
+    PRD_TRUSTED="$new"$'\n'
+    prd_replace "$tmp"
 }
 
 # Append to progress log
@@ -539,6 +630,8 @@ execute_story() {
             rm "$iteration_prompt"
             return "$test_rc"
         fi
+        # The code agent reads prd.json for the acceptance criteria
+        prd_restore "the test agent"
         {
             echo ""
             echo "## Your Role: Code Agent"
@@ -652,6 +745,7 @@ fix_validation_errors() {
         local fix_rc=0
         run_cost_call "$RALPH_TMP_DIR/fix_${story_id}_${attempt}.log" \
             timeout "$FIX_TIMEOUT" claude -p --model "$model" "${CLAUDE_ARGS[@]}" < "$fix_prompt" || fix_rc=$?
+        prd_restore "fix attempt $attempt"
         # Also after a failed call: it may have edited before it stopped
         if [ -n "${TDD_LOCK_COMMIT:-}" ] && ! tdd_lock_verify "$story_id"; then
             rm "$fix_prompt"
@@ -710,6 +804,9 @@ commit_story_state() {
     local story_id="$1"
     local message="$2"
 
+    # Before generate_app_readme, which reads the title from prd.json
+    prd_restore "the steps before the state commit"
+
     # Generate/update application documentation
     # Reason: not in CI mode. They are files under src/ that no story asked for,
     # and the PR job rejects any change there.
@@ -721,11 +818,15 @@ commit_story_state() {
 
     # Commit state files (prd.json, progress.txt, README.md, example.py)
     log_info "Committing state files..."
-    git add "$PRD_JSON" "$PROGRESS_FILE"
-    [ -n "$app_readme" ] && git add "$app_readme"
-    [ -n "$app_example" ] && git add "$app_example"
+    if ! prd_stage; then
+        log_error "Cannot stage $PRD_JSON"
+        return 1
+    fi
+    state_git add "$PROGRESS_FILE"
+    [ -n "$app_readme" ] && state_git add "$app_readme"
+    [ -n "$app_example" ] && state_git add "$app_example"
 
-    if ! git commit -m "docs($story_id): $message"; then
+    if ! state_git commit -m "docs($story_id): $message"; then
         log_warn "No state changes to commit"
         return 1
     fi
@@ -815,6 +916,9 @@ main() {
     fi
 
     validate_environment
+    prd_trust
+    # Also when the loop is stopped by a signal it can catch (TERM, INT, HUP)
+    trap 'prd_restore "the run before the loop exited"' EXIT
     init_log_dir
     run_cost_init
 
@@ -825,6 +929,8 @@ main() {
     while [ $iteration -lt $MAX_ITERATIONS ]; do
         iteration=$((iteration + 1))
         log_info "===== Iteration $iteration/$MAX_ITERATIONS ====="
+
+        prd_restore "the previous iteration"
 
         # Get next incomplete story
         local story_id=$(get_next_story)
@@ -868,7 +974,7 @@ main() {
         # Execute story
         local execute_rc=0
         execute_story "$story_id" "$details" || execute_rc=$?
-        restore_story_status "$story_id" "$status_before"
+        prd_restore "the $story_id run"
         if [ $execute_rc -eq 0 ]; then
             log_info "Story execution completed"
 
@@ -994,6 +1100,9 @@ main() {
         echo ""
     done
 
+    # Before the max-iterations block, which reads the statuses
+    prd_restore "the last iteration"
+
     if [ $iteration -eq $MAX_ITERATIONS ]; then
         log_warn "Reached maximum iterations ($MAX_ITERATIONS)"
 
@@ -1014,20 +1123,24 @@ main() {
     fi
 
     # Commit any remaining uncommitted tracking files
-    if ! git diff --quiet "$PRD_JSON" "$PROGRESS_FILE" 2>/dev/null; then
+    # Staged first and compared in the index, so a filter on the working
+    # file cannot hide a change
+    prd_stage || log_error "Cannot stage $PRD_JSON"
+    state_git add "$PROGRESS_FILE"
+    if ! git diff --cached --quiet -- "$PRD_JSON" "$PROGRESS_FILE" 2>/dev/null; then
         log_info "Committing final tracking file changes..."
-        git add "$PRD_JSON" "$PROGRESS_FILE"
 
         local total=$(jq '.stories | length' "$PRD_JSON")
         local passing=$(jq '[.stories[] | select(.status == "passed")] | length' "$PRD_JSON")
 
-        git commit -m "docs(ralph): update progress after loop completion
+        state_git commit -m "docs(ralph): update progress after loop completion
 
 Summary: $passing/$total stories passing"
     fi
 
     # Distill learnings from run history (self-evolving loop)
     compress_progress
+    prd_restore "the progress compress call"
 
     # Summary
     local total=$(jq '.stories | length' "$PRD_JSON")
