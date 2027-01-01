@@ -318,10 +318,13 @@ prd_restore() {
 # working file through filters and attributes the agent can set, and refuses
 # a path the agent marked skip-worktree.
 prd_stage() {
-    local blob
+    local blob mode
     blob=$(printf '%s' "$PRD_TRUSTED" | git hash-object -w --no-filters --stdin) || return 1
     state_git update-index --no-skip-worktree --no-assume-unchanged -- "$PRD_JSON" 2>/dev/null || true
-    state_git update-index --add --cacheinfo "100644,$blob,$PRD_JSON"
+    # Keep the mode of the index entry; init.sh copies an executable template
+    mode=$(git ls-files -s -- "$PRD_JSON" | cut -c1-6)
+    [ "$mode" = 100755 ] || mode=100644
+    state_git update-index --add --cacheinfo "$mode,$blob,$PRD_JSON"
 }
 
 # git without hooks, for every call that stages or makes a state commit: the
