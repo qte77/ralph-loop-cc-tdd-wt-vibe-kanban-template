@@ -626,6 +626,8 @@ execute_story() {
             rm "$iteration_prompt"
             return "$test_rc"
         fi
+        # The code agent reads prd.json for the acceptance criteria
+        prd_restore "the test agent"
         {
             echo ""
             echo "## Your Role: Code Agent"
