@@ -247,9 +247,23 @@ story_status() {
 # file, a copy under RALPH_TMP_DIR included.
 PRD_TRUSTED=""
 
+# Read prd.json into PRD_READ byte for byte: a sentinel keeps the trailing
+# newlines that $() drops, and a NUL byte, which a variable cannot hold,
+# becomes \001, so it still differs from the loop's copy
+prd_read() {
+    PRD_READ=$(tr '\000' '\001' < "$PRD_JSON" && printf x) || true
+    case $PRD_READ in *x) PRD_READ=${PRD_READ%x}; return 0 ;; esac
+    PRD_READ=""
+    return 1
+}
+
 # Take prd.json as it is now as the loop's copy
 prd_trust() {
-    PRD_TRUSTED=$(cat "$PRD_JSON")
+    if ! prd_read; then
+        log_error "Cannot read $PRD_JSON"
+        exit 1
+    fi
+    PRD_TRUSTED=$PRD_READ
 }
 
 # A temporary file next to prd.json, so the final move is a rename
@@ -273,8 +287,8 @@ prd_replace() {
 # last, for the warning.
 prd_restore() {
     local who="${1:-the run}" now="" changed="" tmp
-    if [ -f "$PRD_JSON" ] && [ ! -L "$PRD_JSON" ]; then
-        now=$(cat "$PRD_JSON") || now=""
+    if [ -f "$PRD_JSON" ] && [ ! -L "$PRD_JSON" ] && prd_read; then
+        now=$PRD_READ
         [ "$now" = "$PRD_TRUSTED" ] && return 0
     fi
     # Stories whose status differs, from the text read above: the path is not
@@ -287,8 +301,7 @@ prd_restore() {
     fi
     log_warn "prd.json changed during ${who}${changed:+ (status of $changed)}; restored the loop's copy"
     tmp=$(prd_tmp)
-    # jq writes prd.json with exactly one trailing newline, which $(cat) dropped
-    printf '%s\n' "$PRD_TRUSTED" > "$tmp"
+    printf '%s' "$PRD_TRUSTED" > "$tmp"
     prd_replace "$tmp"
 }
 
