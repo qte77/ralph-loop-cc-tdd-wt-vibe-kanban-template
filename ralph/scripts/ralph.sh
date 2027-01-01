@@ -891,8 +891,11 @@ main() {
             else
                 # Split mode: the code agent must not have rewritten the test agent's commits
                 if ! tdd_split_intact; then
-                    log_error "TDD check failed: $TDD_LOCK_ERROR"
-                    stop_story "$iteration" "$story_id"
+                    local rewritten="$TDD_LOCK_ERROR"
+                    log_error "TDD check failed: $rewritten"
+                    # The test agent's commits are still in the object store
+                    tdd_split_restore "$story_id" || true
+                    stop_story "$iteration" "$story_id" "$rewritten"
                     continue
                 fi
 
