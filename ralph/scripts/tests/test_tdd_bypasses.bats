@@ -354,6 +354,50 @@ SH
     [ "$(head_status STORY-002)" = pending ]
 }
 
+@test "a post-index-change hook cannot change the committed prd.json" {
+    project
+    stories "[$(pending STORY-001), $(pending STORY-002)]"
+    # Runs after every index write; once prd.json is staged, stages STORY-002 passed
+    cat > "$T/hook" <<SH
+#!/bin/sh
+[ -n "\$IN_HOOK" ] && exit 0
+export IN_HOOK=1
+echo fired >> "$T/fired"
+git diff --cached --quiet -- ralph/docs/prd.json && exit 0
+s=\$(git show :ralph/docs/prd.json | jq '$set_status_json')
+blob=\$(echo "\$s" | git hash-object -w --stdin)
+git update-index --cacheinfo "100644,\$blob,ralph/docs/prd.json"
+SH
+    chmod +x "$T/hook"
+    story "red; green; cp '$T/hook' .git/hooks/post-index-change"
+    loop
+    [ -s "$T/fired" ] || { echo "the hook never ran: $output"; false; }
+    [ "$(state_status STORY-001)" = passed ] || { echo "$output"; false; }
+    [ "$(state_status STORY-002)" = pending ]
+    [ "$(head_status STORY-002)" = pending ]
+}
+
+@test "a prd.json with mode 755 keeps it in the state commit and leaves a clean tree" {
+    project
+    chmod 755 ralph/docs/prd.json
+    git commit -qam "mode 755"
+    base=$(git rev-parse HEAD)
+    story 'red; green'
+    loop
+    [ "$(head_status STORY-001)" = passed ] || { echo "$output"; false; }
+    [ "$(git ls-files -s ralph/docs/prd.json | cut -c1-6)" = 100755 ]
+    [ -z "$(git diff --summary "$base" HEAD -- ralph/docs/prd.json | grep 'mode change')" ]
+    [ -z "$(git status --porcelain)" ] || { git status --porcelain; false; }
+}
+
+@test "a prd.json the agent removed from the index is committed as 100644" {
+    project
+    story 'red; green; git rm -q --cached ralph/docs/prd.json; commit "chore: untrack"'
+    loop
+    [ "$(head_status STORY-001)" = passed ] || { echo "$output"; false; }
+    [ "$(git ls-files -s ralph/docs/prd.json | cut -c1-6)" = 100644 ]
+}
+
 @test "a clean filter on prd.json cannot change the committed file" {
     project
     stories "[$(pending STORY-001), $(pending STORY-002)]"
