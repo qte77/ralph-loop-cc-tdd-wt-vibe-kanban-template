@@ -240,14 +240,52 @@ story_status() {
     jq -r --arg sid "$1" '.stories[] | select(.id == $sid) | .status' "$PRD_JSON"
 }
 
-# Reset a story's status to its value before the run. Only the loop sets it:
-# an agent that writes status=passed would otherwise skip the TDD check.
-restore_story_status() {
-    local story_id="$1" before="$2" now
-    now=$(story_status "$story_id")
-    [ "$now" = "$before" ] && return 0
-    log_warn "$story_id status changed to '$now' during the run; reset to '$before'"
-    update_story_status "$story_id" "$before"
+# The loop's own copy of prd.json. Only the loop sets story statuses, but an
+# agent, a validation run or a process either leaves running can write the
+# file. The loop puts its copy back before it reads or writes prd.json, so
+# only its own writes count. A variable, because an agent can rewrite any
+# file, a copy under RALPH_TMP_DIR included.
+PRD_TRUSTED=""
+
+# Take prd.json as it is now as the loop's copy
+prd_trust() {
+    PRD_TRUSTED=$(cat "$PRD_JSON")
+}
+
+# A temporary file next to prd.json, so the final move is a rename
+prd_tmp() {
+    mktemp "$(dirname "$PRD_JSON")/.prd.json.XXXXXX"
+}
+
+# Move $1 onto prd.json. A symbolic link at that path is removed, not followed;
+# a directory there stops the loop.
+prd_replace() {
+    local tmp="$1"
+    [ ! -L "$PRD_JSON" ] || rm -f "$PRD_JSON"
+    if [ -d "$PRD_JSON" ] || ! mv -f "$tmp" "$PRD_JSON"; then
+        rm -f "$tmp"
+        log_error "Cannot write $PRD_JSON"
+        exit 1
+    fi
+}
+
+# Put the loop's copy back if prd.json differs from it. $1 names what ran
+# last, for the warning.
+prd_restore() {
+    local who="${1:-the run}" now="" changed tmp
+    if [ -f "$PRD_JSON" ] && [ ! -L "$PRD_JSON" ]; then
+        now=$(cat "$PRD_JSON") || now=""
+        [ "$now" = "$PRD_TRUSTED" ] && return 0
+    fi
+    # Stories whose status differs; empty when prd.json no longer parses
+    changed=$(printf '%s\n' "$PRD_TRUSTED" | jq -r --slurpfile now "$PRD_JSON" \
+        '[.stories[] as $s | select(([$now[0].stories[]? | select(.id == $s.id) | .status] | first) != $s.status) | $s.id] | join(" ")' \
+        2>/dev/null) || changed=""
+    log_warn "prd.json changed during ${who}${changed:+ (status of $changed)}; restored the loop's copy"
+    tmp=$(prd_tmp)
+    # jq writes prd.json with exactly one trailing newline, which $(cat) dropped
+    printf '%s\n' "$PRD_TRUSTED" > "$tmp"
+    prd_replace "$tmp"
 }
 
 # Get story details
@@ -261,19 +299,23 @@ update_story_status() {
     local story_id="$1"
     local new_status="$2"  # "passed" or "failed"
     local timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+    local tmp
 
+    prd_restore
+    tmp=$(prd_tmp)
     jq --arg id "$story_id" \
        --arg status "$new_status" \
        --arg timestamp "$timestamp" \
        '(.stories[] | select(.id == $id) | .status) = $status |
         (.stories[] | select(.id == $id) | .completed_at) = (if $status == "passed" then $timestamp else null end)' \
-       "$PRD_JSON" > "${PRD_JSON}.tmp"
+       "$PRD_JSON" > "$tmp"
 
-    if ! validate_prd_json "${PRD_JSON}.tmp"; then
-        rm -f "${PRD_JSON}.tmp"
+    if ! validate_prd_json "$tmp"; then
+        rm -f "$tmp"
         return 1
     fi
-    mv "${PRD_JSON}.tmp" "$PRD_JSON"
+    prd_replace "$tmp"
+    prd_trust
 }
 
 # Append to progress log
@@ -652,6 +694,7 @@ fix_validation_errors() {
         local fix_rc=0
         run_cost_call "$RALPH_TMP_DIR/fix_${story_id}_${attempt}.log" \
             timeout "$FIX_TIMEOUT" claude -p --model "$model" "${CLAUDE_ARGS[@]}" < "$fix_prompt" || fix_rc=$?
+        prd_restore "fix attempt $attempt"
         # Also after a failed call: it may have edited before it stopped
         if [ -n "${TDD_LOCK_COMMIT:-}" ] && ! tdd_lock_verify "$story_id"; then
             rm "$fix_prompt"
@@ -721,6 +764,7 @@ commit_story_state() {
 
     # Commit state files (prd.json, progress.txt, README.md, example.py)
     log_info "Committing state files..."
+    prd_restore
     git add "$PRD_JSON" "$PROGRESS_FILE"
     [ -n "$app_readme" ] && git add "$app_readme"
     [ -n "$app_example" ] && git add "$app_example"
@@ -815,6 +859,7 @@ main() {
     fi
 
     validate_environment
+    prd_trust
     init_log_dir
     run_cost_init
 
@@ -825,6 +870,8 @@ main() {
     while [ $iteration -lt $MAX_ITERATIONS ]; do
         iteration=$((iteration + 1))
         log_info "===== Iteration $iteration/$MAX_ITERATIONS ====="
+
+        prd_restore "the previous iteration"
 
         # Get next incomplete story
         local story_id=$(get_next_story)
@@ -868,7 +915,7 @@ main() {
         # Execute story
         local execute_rc=0
         execute_story "$story_id" "$details" || execute_rc=$?
-        restore_story_status "$story_id" "$status_before"
+        prd_restore "the $story_id run"
         if [ $execute_rc -eq 0 ]; then
             log_info "Story execution completed"
 
@@ -1014,6 +1061,7 @@ main() {
     fi
 
     # Commit any remaining uncommitted tracking files
+    prd_restore
     if ! git diff --quiet "$PRD_JSON" "$PROGRESS_FILE" 2>/dev/null; then
         log_info "Committing final tracking file changes..."
         git add "$PRD_JSON" "$PROGRESS_FILE"
@@ -1028,6 +1076,7 @@ Summary: $passing/$total stories passing"
 
     # Distill learnings from run history (self-evolving loop)
     compress_progress
+    prd_restore "the progress compress call"
 
     # Summary
     local total=$(jq '.stories | length' "$PRD_JSON")
