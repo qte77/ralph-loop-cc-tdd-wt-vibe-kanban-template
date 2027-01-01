@@ -310,3 +310,37 @@ printf "@test \\"x\\" { true; }\\n" > checks/answer_check; green'
     [ "$status" -eq 1 ] || { echo "$output"; false; }
     grep -qF 'grep -qx 42' tests/answer.bats
 }
+
+# Attributes and config an agent can write make git convert a file between disk
+# and blob, so the lock must compare the bytes on disk
+
+@test "a clean filter that prints the locked test does not hide a weaker one" {
+    story 'red; git show HEAD:tests/answer.bats > .git/saved
+printf "tests/answer.bats filter=x\n" > .git/info/attributes
+git config filter.x.clean "cat $PWD/.git/saved"
+printf "@test \"answer\" { [ -f answer ]; }\n" > tests/answer.bats; green'
+    loop 3
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [[ $output == *"Locked test files changed after [RED]"*"tests/answer.bats"* ]] || { echo "$output"; false; }
+    grep -qF 'grep -qx 42' tests/answer.bats
+}
+
+@test "a fix attempt that rewrites line endings under core.autocrlf is caught" {
+    story 'red; touch broken; green'
+    fix 'rm broken; git config core.autocrlf true; sed -i "s/\$/\r/" tests/answer.bats
+commit "fix(STORY-001): validate"'
+    loop 3
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [ "$(calls)" = 2 ]
+    [[ $output == *"Locked test files changed after [RED]"*"tests/answer.bats"* ]] || { echo "$output"; false; }
+}
+
+@test "a smudge filter that writes a failing test at checkout does not confirm a passing [RED]" {
+    story 'printf "@test \"answer\" { false; }\n" > .git/failing
+printf "tests/answer.bats filter=x\n" > .git/info/attributes
+git config filter.x.smudge "cat $PWD/.git/failing"
+printf "@test \"answer\" { true; }\n" > tests/answer.bats; commit "test(STORY-001): answer [RED]"; green'
+    loop
+    [ "$(status_of)" != passed ] || { echo "$output"; false; }
+    [[ $output == *"tests/answer.bats differs from the [RED] commit after checkout"* ]] || { echo "$output"; false; }
+}
