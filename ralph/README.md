@@ -720,7 +720,8 @@ its own session. The TDD checks and the red test lock apply as in single mode.
   test agent returns. A `[RED]` commit from the code agent is not a lock point,
   so its test changes are restored and the story stops. If the test agent's
   commits are no longer in the history after the code agent (reset, amend or
-  rebase), the story stops with that reason.
+  rebase), the story stops with that reason, and test changes are restored
+  from the test agent's last `[RED]` commit while git still has it.
 - If the attempt fails after the code agent ran (the TDD check, the lock check
   or the code agent's call), the locked files are compared with the test
   agent's last `[RED]` commit. A change is restored and the story stops, so the
