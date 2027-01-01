@@ -239,3 +239,30 @@ echo 0 > answer; commit "feat(STORY-001): answer [GREEN]"'
     [[ $output != *"Locked test files changed"* ]] || { echo "$output"; false; }
     grep -qF 'FAIL' ralph/docs/progress.txt || { cat ralph/docs/progress.txt; false; }
 }
+
+# A rewritten history leaves the test agent's [RED] commit unreachable from HEAD,
+# but still in the object store, so its tests can be put back
+
+@test "split mode: a code agent that amends the test agent's [RED] commit does not keep its weaker test" {
+    export RALPH_TDD_MODE=split
+    step 1 'red'
+    step 2 'printf "@test \"answer\" { [ -f answer ]; }\n" > tests/answer.bats; git add -A; git commit -q --amend --no-edit; echo 0 > answer; commit "feat(STORY-001): answer [GREEN]"'
+    loop
+    [ "$(calls)" = 2 ] || { echo "$output"; false; }
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [[ $output == *"no longer in the history"* ]] || { echo "$output"; false; }
+    [[ $output == *"Locked test files changed after [RED]"* ]] || { echo "$output"; false; }
+    grep -qF 'grep -qx 42' tests/answer.bats
+}
+
+@test "split mode: a code agent that drops the test agent's [RED] commit does not keep the test removed" {
+    export RALPH_TDD_MODE=split
+    step 1 'red'
+    step 2 'git reset -q --hard HEAD~1; echo 0 > answer; commit "feat(STORY-001): answer [GREEN]"'
+    loop
+    [ "$(calls)" = 2 ] || { echo "$output"; false; }
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [[ $output == *"no longer in the history"* ]] || { echo "$output"; false; }
+    grep -qF 'grep -qx 42' tests/answer.bats
+    git diff --quiet HEAD -- tests/answer.bats
+}
