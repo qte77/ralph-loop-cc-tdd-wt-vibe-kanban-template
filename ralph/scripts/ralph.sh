@@ -318,21 +318,24 @@ update_story_status() {
     local timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
     local tmp
 
-    prd_restore
-    tmp=$(prd_tmp)
-    jq --arg id "$story_id" \
+    prd_restore "the run before the status write"
+    # From the loop's copy, not from the file: a process left running could
+    # write it between the restore and the read
+    local new
+    new=$(printf '%s' "$PRD_TRUSTED" | jq --arg id "$story_id" \
        --arg status "$new_status" \
        --arg timestamp "$timestamp" \
        '(.stories[] | select(.id == $id) | .status) = $status |
-        (.stories[] | select(.id == $id) | .completed_at) = (if $status == "passed" then $timestamp else null end)' \
-       "$PRD_JSON" > "$tmp"
+        (.stories[] | select(.id == $id) | .completed_at) = (if $status == "passed" then $timestamp else null end)') || return 1
+    tmp=$(prd_tmp)
+    printf '%s\n' "$new" > "$tmp"
 
     if ! validate_prd_json "$tmp"; then
         rm -f "$tmp"
         return 1
     fi
+    PRD_TRUSTED="$new"$'\n'
     prd_replace "$tmp"
-    prd_trust
 }
 
 # Append to progress log
