@@ -19,9 +19,9 @@
 #   tdd_lock_after_validation <story_id>  the same after the loop's own
 #                                       validation, which is not the story's doing
 
-# The lock names commits by hash, so a replace ref must not change what git reads
-# for them. ralph.sh sets this too, before its first git call.
-export GIT_NO_REPLACE_OBJECTS=1
+# The lock names commits by hash, so a replace ref or a grafts file must not change
+# what git reads for them. ralph.sh sets these too, before its first git call.
+export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
 TDD_LOCK_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TDD_LOCK_COMMIT=""
 TDD_LOCK_BASE=""
