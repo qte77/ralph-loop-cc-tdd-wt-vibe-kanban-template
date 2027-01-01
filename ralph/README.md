@@ -771,7 +771,9 @@ Skipped for STORY-000 (foundation story — see `ralph.sh`'s
   on that commit, in a temporary worktree, and must fail. `*.bats` files run with
   `bats`; other files with the scaffold adapter's `_scaffold_test <file>`, and
   `*.py` files without one with `uv run pytest` or `python3 -m pytest`. A file
-  with no runner does not count as failing.
+  with no runner does not count as failing. A new test file that the checkout
+  writes differently from the commit (a smudge filter or a line-ending setting)
+  stops the story.
 - From then on test files, everything under `tests/`, `test/` or `__tests__/`,
   `conftest.py`, the test settings files and the pytest and coverage tables of
   `pyproject.toml` are locked at that commit. Later commits and the working tree are compared after
@@ -814,6 +816,14 @@ Limits:
   it is restored only afterwards.
 - Removing a protected file that git did not track before the story is not
   noticed.
+- Locked files are compared by their bytes on disk, without git's filters or
+  line-ending and `ident` conversion, because an agent can set the attributes and
+  config that drive them. A project whose test files differ on disk from what git
+  stores (Git LFS files under `tests/`, `core.autocrlf`, `ident`) has every story
+  stop at the lock check.
+- A restore checks the file out through the repository's attributes, so a smudge
+  filter or line-ending setting still applies to what is written back; the story
+  stops either way.
 
 ## Autonomous Operation
 
