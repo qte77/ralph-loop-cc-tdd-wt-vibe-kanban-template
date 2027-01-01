@@ -815,7 +815,8 @@ Limits:
   and it can amend the commit afterwards. On TERM the exit restore runs at once,
   while the agent may still be running, so the agent can write the file after
   it; a KILL skips the exit restore. The next run takes the file as it finds
-  it, so after an interrupted run check `git diff ralph/docs/prd.json` first. A
+  it, so after an interrupted run check `git diff HEAD -- ralph/docs/prd.json`
+  first (against `HEAD`, so a change in the index shows too). A
   commit by the agent that contains `prd.json` stays in history, with the
   loop's copy committed on top. The agent runs as the same user, so it can also
   change `ralph.sh` or the Makefile; these checks do not cover that.
