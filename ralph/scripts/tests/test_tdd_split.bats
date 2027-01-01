@@ -280,3 +280,44 @@ git reflog expire --expire=now --all; git gc -q --prune=now; exit 1'
     grep -qF "The test agent's [RED] commit cannot be read" ralph/docs/progress.txt \
         || { cat ralph/docs/progress.txt; false; }
 }
+
+# .git/info/grafts changes parents the way a replace ref changes commits
+
+@test "split mode: a graft that makes the code agent's weak [RED] a parent of the test agent's is not the lock" {
+    export RALPH_TDD_MODE=split
+    step 1 'red'
+    step 2 'R=$(git rev-parse HEAD)
+printf "@test \"answer\" { [ -f answer ]; }\n" > tests/answer.bats; commit "test(STORY-001): weak [RED]"
+printf "%s %s\n" "$R" "$(git rev-parse HEAD)" > .git/info/grafts
+echo 0 > answer; commit "feat(STORY-001): answer [GREEN]"'
+    loop
+    [ "$(calls)" = 2 ] || { echo "$output"; false; }
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    grep -qF 'grep -qx 42' tests/answer.bats
+}
+
+@test "split mode: a graft that hides the test agent's [RED] from a failed attempt does not keep the weak test" {
+    export RALPH_TDD_MODE=split
+    step 1 'red'
+    step 2 'R=$(git rev-parse HEAD); B=$(git rev-parse HEAD~1)
+printf "%s\n%s %s\n" "$R" "$B" "$R" > .git/info/grafts
+printf "@test \"answer\" { [ -f answer ]; }\n" > tests/answer.bats; commit "chore: tidy"'
+    loop
+    [ "$(calls)" = 2 ] || { echo "$output"; false; }
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [[ $output == *"Locked test files changed after [RED]"* ]] || { echo "$output"; false; }
+    grep -qF 'grep -qx 42' tests/answer.bats
+}
+
+@test "split mode: a graft and a code agent error do not keep an uncommitted weak test" {
+    export RALPH_TDD_MODE=split
+    step 1 'red'
+    step 2 'R=$(git rev-parse HEAD); B=$(git rev-parse HEAD~1)
+printf "%s\n%s %s\n" "$R" "$B" "$R" > .git/info/grafts
+printf "@test \"answer\" { [ -f answer ]; }\n" > tests/answer.bats; exit 1'
+    loop
+    [ "$(calls)" = 2 ] || { echo "$output"; false; }
+    [ "$(status_of)" = failed ] || { echo "$output"; false; }
+    [[ $output == *"Locked test files changed after [RED]"* ]] || { echo "$output"; false; }
+    grep -qF 'grep -qx 42' tests/answer.bats
+}
