@@ -272,15 +272,19 @@ prd_replace() {
 # Put the loop's copy back if prd.json differs from it. $1 names what ran
 # last, for the warning.
 prd_restore() {
-    local who="${1:-the run}" now="" changed tmp
+    local who="${1:-the run}" now="" changed="" tmp
     if [ -f "$PRD_JSON" ] && [ ! -L "$PRD_JSON" ]; then
         now=$(cat "$PRD_JSON") || now=""
         [ "$now" = "$PRD_TRUSTED" ] && return 0
     fi
-    # Stories whose status differs; empty when prd.json no longer parses
-    changed=$(printf '%s\n' "$PRD_TRUSTED" | jq -r --slurpfile now "$PRD_JSON" \
-        '[.stories[] as $s | select(([$now[0].stories[]? | select(.id == $s.id) | .status] | first) != $s.status) | $s.id] | join(" ")' \
-        2>/dev/null) || changed=""
+    # Stories whose status differs, from the text read above: the path is not
+    # opened again, since a link, named pipe or device there could block.
+    # Empty when prd.json was not a regular file or no longer parses.
+    if [ -n "$now" ]; then
+        changed=$(printf '%s\n%s\n' "$PRD_TRUSTED" "$now" | jq -rs \
+            '.[1] as $now | [.[0].stories[] as $s | select(([$now.stories[]? | select(.id == $s.id) | .status] | first) != $s.status) | $s.id] | join(" ")' \
+            2>/dev/null) || changed=""
+    fi
     log_warn "prd.json changed during ${who}${changed:+ (status of $changed)}; restored the loop's copy"
     tmp=$(prd_tmp)
     # jq writes prd.json with exactly one trailing newline, which $(cat) dropped
