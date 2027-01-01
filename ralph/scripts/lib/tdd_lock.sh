@@ -118,13 +118,20 @@ tdd_split_intact() {
 # Split mode, a failed attempt: the locked files are compared with the test
 # agent's last [RED] commit and restored, so the next attempt does not start
 # from tests the code agent changed. 0 unchanged or nothing to compare, 1 restored
+# or the lock cannot be read
 tdd_split_restore() {
     local story_id="$1" hash subject lock=""
     [ -n "$TDD_SPLIT_HEAD" ] || return 0
     while IFS=' ' read -r hash subject; do
         [[ $subject == *"[RED]"* ]] && lock="$hash"
     done < <(tdd_story_commits "$story_id" "$TDD_LOCK_BASE..$TDD_SPLIT_HEAD")
-    [ -n "$lock" ] || return 0
+    # The test agent's [RED] was in this range when it returned: it is gone only
+    # if an agent removed the commits or changed their history
+    if [ -z "$lock" ]; then
+        TDD_LOCK_ERROR="The test agent's [RED] commit cannot be read"
+        log_error "$TDD_LOCK_ERROR"
+        return 1
+    fi
     TDD_LOCK_COMMIT="$lock"
     tdd_lock_verify "$story_id"
 }
